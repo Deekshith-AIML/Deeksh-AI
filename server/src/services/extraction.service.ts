@@ -39,6 +39,7 @@ import OpenAI from 'openai';
 import { z } from 'zod';
 import { MEMORY_CATEGORIES } from '../../../shared/schemas.js';
 import { looksLikeCredential, looksSensitive } from './credential.guard.js';
+import { classifyProviderFailure } from './provider-errors.js';
 
 /** LLM attempts per extraction call (bounded — never an open-ended loop). */
 export const MAX_EXTRACTION_ATTEMPTS = 2;
@@ -50,11 +51,38 @@ export const MAX_EXTRACTED_FACTS = 10;
 const GEMINI_OPENAI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
 const DEFAULT_EXTRACTION_MODEL = 'gemini-3.8-flash';
 
-export type ExtractionErrorCode = 'LLM_FAILED' | 'INVALID_OUTPUT' | 'NO_MESSAGE' | 'NO_KEY';
+export type ExtractionErrorCode =
+  | 'LLM_FAILED'
+  | 'INVALID_OUTPUT'
+  | 'NO_MESSAGE'
+  | 'NO_KEY'
+  /** Provider configuration error (400/401/403/404, bad key, bad model). */
+  | 'CONFIG';
+
+/**
+ * Which failures may be retried without a configuration change.
+ * `NO_KEY` / `CONFIG` / `NO_MESSAGE` can never succeed on a retry, so the
+ * bounded attempt loop is skipped for them (fail fast, no pointless loop).
+ */
+const RETRYABLE_BY_CODE: Record<ExtractionErrorCode, boolean> = {
+  LLM_FAILED: true,
+  INVALID_OUTPUT: true,
+  NO_MESSAGE: false,
+  NO_KEY: false,
+  CONFIG: false,
+};
 
 /** Typed failure so the worker can distinguish "retry later" from bugs. */
 export class ExtractionError extends Error {
-  constructor(message: string, public readonly code: ExtractionErrorCode) {
+  constructor(
+    message: string,
+    public readonly code: ExtractionErrorCode,
+    /**
+     * Whether retrying could succeed without an operator changing the
+     * provider configuration. Defaults from `code`.
+     */
+    public readonly retryable: boolean = RETRYABLE_BY_CODE[code],
+  ) {
     super(message);
     this.name = 'ExtractionError';
   }
@@ -214,9 +242,25 @@ async function callLlm(message: string): Promise<string> {
       ],
     })) as OpenAI.Chat.ChatCompletion;
   } catch (err) {
+    // `getClient()` already throws a typed, non-retryable NO_KEY failure.
+    if (err instanceof ExtractionError) throw err;
+
     const msg = err instanceof Error ? err.message : String(err);
+    const status = (err as { status?: number } | null)?.status;
+    const code = (err as { code?: string | number } | null)?.code;
+    const { retryable } = classifyProviderFailure({ status, code, message: msg });
+
     // Never log/propagate raw upstream bodies (they may echo credentials).
-    throw new ExtractionError(`Extraction LLM call failed: ${msg.slice(0, 200)}`, 'LLM_FAILED');
+    const safe = `Extraction LLM call failed: ${msg.slice(0, 200)}`;
+
+    if (!retryable) {
+      // 400/401/403/404 (or an API-key/model misconfiguration surfaced
+      // without a status): retrying the identical request cannot succeed
+      // until an operator fixes the configuration, so surface a CONFIG
+      // failure the worker can fail fast on instead of looping.
+      throw new ExtractionError(`${safe} [configuration error, not retryable]`, 'CONFIG', false);
+    }
+    throw new ExtractionError(safe, 'LLM_FAILED', true);
   }
   const content = completion.choices?.[0]?.message?.content;
   if (!content || !content.trim()) {
@@ -242,6 +286,11 @@ export async function extractFacts(message: string): Promise<ExtractionCandidate
     try {
       raw = await callLlm(trimmed);
     } catch (err) {
+      // Fail FAST on configuration errors (missing/invalid key, 400/401/
+      // 403/404): retrying the identical request cannot succeed, so the
+      // bounded attempt loop would only add latency before the same
+      // outcome. Transient failures still get their bounded retries.
+      if (err instanceof ExtractionError && !err.retryable) throw err;
       lastProblem = err instanceof Error ? err.message : String(err);
       continue; // bounded retry (transient LLM failure)
     }

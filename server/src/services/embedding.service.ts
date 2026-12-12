@@ -29,7 +29,12 @@
  *   and error messages are redacted + truncated — credentials and memory
  *   content are never logged by this module.
  * - Mock embeddings (deterministic, 1536 dims) keep the regression suite
- *   offline: `embed()` short-circuits when NODE_ENV=test or opts.mock=true.
+ *   offline: `embed()` short-circuits when `EMBEDDING_PROVIDER` resolves to
+ *   `mock` (explicit `mock`, or `auto` under NODE_ENV=test) or opts.mock=true.
+ * - Provider selection is driven by `EMBEDDING_PROVIDER`
+ *   (`auto` | `gemini` | `ollama` | `mock`, default `auto`) and is decoupled
+ *   from NODE_ENV: an explicit `gemini`/`ollama` overrides test mode so live
+ *   integration tests can exercise a real provider on purpose.
  */
 
 import { z } from 'zod';
@@ -48,6 +53,12 @@ export const OLLAMA_TIMEOUT_MS_DEFAULT = 120_000;
 
 export type EmbeddingProvider = 'gemini' | 'ollama';
 export type EmbeddingRole = 'query' | 'document';
+
+/** Accepted values of the `EMBEDDING_PROVIDER` environment variable. */
+export type EmbeddingProviderChoice = 'auto' | 'gemini' | 'ollama' | 'mock';
+
+/** What `EMBEDDING_PROVIDER` actually resolves to for a given call. */
+export type ResolvedEmbeddingProvider = 'gemini' | 'ollama' | 'mock';
 
 export type EmbeddingErrorCode =
   | 'NO_KEY'
@@ -140,21 +151,48 @@ interface EmbeddingConfig {
 }
 
 /**
+ * Resolve the embedding provider from `EMBEDDING_PROVIDER` (default `auto`).
+ *
+ *   auto   NODE_ENV=test → `mock` (deterministic offline vectors, exactly
+ *          as before); otherwise → the configured default (`gemini`).
+ *   mock   Always the deterministic offline mock — never contacts a
+ *          provider, regardless of NODE_ENV.
+ *   gemini / ollama
+ *          That provider, explicitly, regardless of NODE_ENV.
+ *
+ * Unknown values still raise a typed UNKNOWN_PROVIDER error (this is a
+ * hard misconfiguration, and unlike the email factory it does not run in a
+ * worker's startup path where it would take other schedulers down).
+ */
+export function resolveEmbeddingProviderChoice(): ResolvedEmbeddingProvider {
+  const raw = (process.env.EMBEDDING_PROVIDER ?? 'auto').trim().toLowerCase();
+
+  if (raw === '' || raw === 'auto') {
+    return process.env.NODE_ENV === 'test' ? 'mock' : EMBEDDING_PROVIDER_DEFAULT;
+  }
+  if (raw === 'mock') return 'mock';
+  if (raw === 'gemini' || raw === 'ollama') return raw;
+
+  throw new EmbeddingServiceError(
+    `Unknown EMBEDDING_PROVIDER "${redactSecrets(raw, 40)}" (expected auto|gemini|ollama|mock).`,
+    'UNKNOWN_PROVIDER',
+  );
+}
+
+/**
  * Resolve embedding configuration from the environment at call time.
  * Empty strings fall back to defaults (`.env.example` documents
  * `GEMINI_EMBEDDING_MODEL=` as "leave empty for gemini-embedding-2").
  */
 export function resolveEmbeddingConfig(): EmbeddingConfig {
-  const raw = (process.env.EMBEDDING_PROVIDER || EMBEDDING_PROVIDER_DEFAULT).trim().toLowerCase();
-  if (raw !== 'gemini' && raw !== 'ollama') {
-    throw new EmbeddingServiceError(
-      `Unknown EMBEDDING_PROVIDER "${redactSecrets(raw, 40)}" (expected "gemini" or "ollama").`,
-      'UNKNOWN_PROVIDER',
-    );
-  }
+  const choice = resolveEmbeddingProviderChoice();
+  // `mock` still reports the searchable INDEX space: the deterministic mock
+  // emits 1536-dim vectors that belong to the gemini/1536 index, so space
+  // checks and `getActiveSpace()` behave identically offline and live.
+  const provider: EmbeddingProvider = choice === 'mock' ? 'gemini' : choice;
   const timeoutRaw = Number(process.env.EMBEDDING_TIMEOUT_MS);
   return {
-    provider: raw,
+    provider,
     geminiModel: process.env.GEMINI_EMBEDDING_MODEL?.trim() || GEMINI_EMBED_MODEL,
     geminiApiKey: process.env.GEMINI_API_KEY || undefined,
     ollamaBaseUrl: (
@@ -427,14 +465,19 @@ export async function embedWithMeta(
 
 /**
  * Generate an embedding for text (public entry point).
- * Tests (NODE_ENV=test) and opts.mock get the deterministic offline mock —
- * the normal regression suite NEVER performs live API calls.
+ *
+ * The deterministic offline mock is used when `opts.mock` is set OR when
+ * `EMBEDDING_PROVIDER` resolves to `mock` (explicit `mock`, or `auto` under
+ * NODE_ENV=test). An explicit `EMBEDDING_PROVIDER=gemini|ollama` overrides
+ * test mode, so live integration tests can exercise the real provider — the
+ * normal regression suite never sets it and therefore never performs live
+ * API calls.
  */
 export async function embed(
   text: string,
   opts?: { provider?: EmbeddingProvider; mock?: boolean; role?: EmbeddingRole },
 ): Promise<number[]> {
-  if (opts?.mock || process.env.NODE_ENV === 'test') {
+  if (opts?.mock || resolveEmbeddingProviderChoice() === 'mock') {
     return mockEmbedding(text);
   }
   return (await embedWithMeta(text, opts)).vector;

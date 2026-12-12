@@ -396,6 +396,14 @@ describe('Ollama embedding provider (mocked HTTP)', () => {
 // ---------------------------------------------------------------------------
 
 describe('offline mock path', () => {
+  beforeEach(() => {
+    // The file-level stub sets EMBEDDING_PROVIDER=gemini, which under the
+    // P6 decoupling rules means LIVE even in test env (explicit flags
+    // override NODE_ENV). The default-selection path is what must stay
+    // offline, so re-stub to `auto` for these two tests.
+    vi.stubEnv('EMBEDDING_PROVIDER', 'auto');
+  });
+
   it('embed() short-circuits to the deterministic mock in test env (no HTTP)', async () => {
     const a = await embed('same input', { role: 'query' });
     const b = await embed('same input', { role: 'document' });

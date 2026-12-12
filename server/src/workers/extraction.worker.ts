@@ -23,13 +23,20 @@
  * - Prevents duplicate processing (atomic claim).
  * - Retries transient failures (job returns to `pending` until attempts
  *   reach MAX_ATTEMPTS, then flips to `failed` with the error recorded).
+ * - FAILS FAST on provider configuration errors (P4): a 400/401/403/404
+ *   Gemini failure is non-retryable, so the job is marked `failed`
+ *   immediately without burning the attempt budget on a pointless loop.
+ * - Every `failed` row records a failure-kind tag in `error_message`
+ *   (`[config]` | `[transient]` | `[permanent]`) so operators — and
+ *   `requeueFailedExtractionJobs()` — can tell "provider was down / key
+ *   was wrong" from "this job can never succeed".
  * - Never blocks normal chat: this runs in the background; chat only
  *   enqueues jobs (consent-gated) and responds immediately.
  * - No Redis required — PostgreSQL is the durable outbox.
  */
 
 import * as MemoryService from '../services/memory.service.js';
-import { extractFacts } from '../services/extraction.service.js';
+import { extractFacts, ExtractionError } from '../services/extraction.service.js';
 
 const MAX_ATTEMPTS = 3;
 
@@ -77,7 +84,7 @@ export async function claimAndProcess(
       // 1. Resolve the source user-authored message (provenance).
       const messageId = job.message_id;
       if (!messageId) {
-        await markFailed(client, job.id, 'No source message.');
+        await markFailed(client, job.id, 'No source message.', 'permanent');
         failed++;
         continue;
       }
@@ -88,7 +95,7 @@ export async function claimAndProcess(
         .eq('id', messageId)
         .single();
       if (!msgData || !msgData.content) {
-        await markFailed(client, job.id, 'Message not found.');
+        await markFailed(client, job.id, 'Message not found.', 'permanent');
         failed++;
         continue;
       }
@@ -105,7 +112,7 @@ export async function claimAndProcess(
       //    argument must never disagree with it.
       const userIdActual = typeof job.user_id === 'string' && job.user_id ? job.user_id : userId;
       if (!userIdActual) {
-        await markFailed(client, job.id, 'No user id on job.');
+        await markFailed(client, job.id, 'No user id on job.', 'permanent');
         failed++;
         continue;
       }
@@ -165,16 +172,35 @@ export async function claimAndProcess(
       processed++;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+
+      // P4 FAST-FAIL: provider configuration errors (400/401/403/404,
+      // invalid key, retired model) can never succeed on a retry — burn no
+      // attempts and do not requeue. An operator fixes the configuration,
+      // then requeueFailedExtractionJobs() picks the job back up.
+      if (err instanceof ExtractionError && !err.retryable) {
+        const kind = err.code === 'CONFIG' || err.code === 'NO_KEY' ? 'config' : 'permanent';
+        await markFailed(client, job.id, msg, kind);
+        failed++;
+        continue;
+      }
+
       const attempts = Number(job.attempts ?? 0);
       if (attempts >= MAX_ATTEMPTS) {
-        // Exhausted retries → permanent failure, error recorded for ops.
-        await markFailed(client, job.id, msg);
+        // Exhausted retries → failed. Tag by cause so the requeue helper
+        // can distinguish retryable provider trouble (`transient`) from
+        // structural problems (`permanent`).
+        const kind: FailureKind = isRetryableCause(err) ? 'transient' : 'permanent';
+        await markFailed(client, job.id, msg, kind);
         failed++;
       } else {
         // Transient → return to pending; the next tick retries it.
         await client
           .from('memory_extraction_jobs')
-          .update({ status: 'pending', claimed_at: null, error_message: msg })
+          .update({
+            status: 'pending',
+            claimed_at: null,
+            error_message: `[transient] ${msg}`,
+          })
           .eq('id', job.id);
         processed++;
       }
@@ -184,11 +210,32 @@ export async function claimAndProcess(
   return { processed, failed };
 }
 
-/** Record a permanent failure on a job. */
-async function markFailed(client: any, jobId: string, message: string): Promise<void> {
+/** Failure-kind tags recorded on `failed` extraction jobs. */
+export type FailureKind = 'config' | 'transient' | 'permanent';
+
+/**
+ * True when the failure could plausibly succeed on a retry without an
+ * operator changing anything (transient provider/storage trouble).
+ * Unknown errors are treated as retryable — attempts stay bounded.
+ */
+function isRetryableCause(err: unknown): boolean {
+  return !(err instanceof ExtractionError) || err.retryable;
+}
+
+/** Record a permanent failure on a job, tagged with its failure kind. */
+async function markFailed(
+  client: any,
+  jobId: string,
+  message: string,
+  kind: FailureKind,
+): Promise<void> {
   await client
     .from('memory_extraction_jobs')
-    .update({ status: 'failed', failed_at: new Date().toISOString(), error_message: message })
+    .update({
+      status: 'failed',
+      failed_at: new Date().toISOString(),
+      error_message: `[${kind}] ${message}`,
+    })
     .eq('id', jobId);
 }
 
@@ -218,4 +265,95 @@ export async function recoverStaleClaims(client: any, staleSeconds = 300): Promi
     console.warn('[extraction.recover] failed:', err instanceof Error ? err.message : err);
     return 0;
   }
+}
+
+/** Options for `requeueFailedExtractionJobs`. */
+export interface RequeueFailedJobsOptions {
+  /**
+   * Failure kinds to requeue. Defaults to the requeueable kinds only —
+   * `config` (operator fixed the provider key/model) and `transient`
+   * (provider outage, exhausted retries). `permanent` structural
+   * failures (missing message/user) are excluded by default because
+   * re-running them cannot succeed.
+   */
+  kinds?: readonly FailureKind[];
+  /** Safety bound on rows requeued per call (default 100). */
+  limit?: number;
+}
+
+/**
+ * Requeue stranded `failed` extraction jobs (P4 recovery path).
+ *
+ * Resets each matched job to `pending` with `attempts = 0` and clears
+ * `claimed_at` / `failed_at` / `error_message`, so the normal atomic
+ * claim picks it up again on the next scheduler tick. Intended for
+ * operator/script use AFTER a provider configuration fix — never called
+ * automatically, otherwise a bad key would loop forever.
+ *
+ * Matching is done on the `[kind]` tag recorded in `error_message`.
+ * Rows recorded before tagging existed (no `[kind]` prefix) are treated
+ * as `transient` (they were attempt-exhaustion failures).
+ *
+ * @returns the number of jobs requeued (0 on any failure — this helper
+ *          never throws; recovery must not take the caller down).
+ */
+export async function requeueFailedExtractionJobs(
+  client: any,
+  opts: RequeueFailedJobsOptions = {},
+): Promise<number> {
+  const kinds: readonly string[] = opts.kinds ?? ['config', 'transient'];
+  const limit = opts.limit ?? 100;
+
+  try {
+    const { data, error } = await client
+      .from('memory_extraction_jobs')
+      .select('id, error_message')
+      .eq('status', 'failed')
+      .order('failed_at', { ascending: true })
+      .limit(limit);
+    if (error) {
+      console.warn('[extraction.requeue] select failed:', error.message);
+      return 0;
+    }
+
+    const rows = Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
+    const ids = rows
+      .filter((row) => kinds.includes(failureKindOf(row.error_message)))
+      .map((row) => String(row.id));
+    if (ids.length === 0) return 0;
+
+    const { error: updateError } = await client
+      .from('memory_extraction_jobs')
+      .update({
+        status: 'pending',
+        attempts: 0,
+        claimed_at: null,
+        failed_at: null,
+        error_message: null,
+        updated_at: new Date().toISOString(),
+      })
+      .in('id', ids);
+    if (updateError) {
+      console.warn('[extraction.requeue] update failed:', updateError.message);
+      return 0;
+    }
+    return ids.length;
+  } catch (err) {
+    console.warn('[extraction.requeue] failed:', err instanceof Error ? err.message : err);
+    return 0;
+  }
+}
+
+/** Extract the `[kind]` tag from a recorded error message. */
+function failureKindOf(message: unknown): FailureKind {
+  const text = String(message ?? '');
+  if (text.startsWith('[')) {
+    const end = text.indexOf(']');
+    if (end > 1) {
+      const kind = text.slice(1, end);
+      if (kind === 'config' || kind === 'transient' || kind === 'permanent') return kind;
+    }
+  }
+  // Untagged legacy row: pre-tagging failures were attempt exhaustion.
+  return 'transient';
 }

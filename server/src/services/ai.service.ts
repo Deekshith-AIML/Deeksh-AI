@@ -47,6 +47,7 @@ import * as reminderService from './reminder.service.js';
 import * as dateService from './date.service.js';
 import * as memoryService from './memory.service.js';
 import { embed } from './embedding.service.js';
+import { classifyProviderFailure } from './provider-errors.js';
 import * as documentRetrieval from './documents/retrieval.service.js';
 import { getDocumentsConfig } from '../config/documents.config.js';
 import { validateCitations, buildSourceMap } from './documents/citation.service.js';
@@ -88,6 +89,53 @@ if (!GEMINI_API_KEY) {
   throw new Error('Missing required environment variable: GEMINI_API_KEY');
 }
 
+// ---------------------------------------------------------------------------
+// LLM provider selection (decoupled from NODE_ENV)
+// ---------------------------------------------------------------------------
+
+/** Accepted values of the `LLM_PROVIDER` environment variable. */
+export type LlmProviderChoice = 'auto' | 'gemini' | 'ollama' | 'mock';
+
+/** What `LLM_PROVIDER` actually resolves to for a given request. */
+export type ResolvedLlmProvider = 'gemini' | 'ollama' | 'mock';
+
+/**
+ * Resolve the chat/LLM provider from `LLM_PROVIDER` (default `auto`).
+ *
+ *   auto    NODE_ENV=test → `mock` (the regression suite replaces the
+ *           `openai` module with a test double, so no live call happens);
+ *           otherwise → `gemini` WITH the existing Ollama fallback rules.
+ *   gemini  Gemini only — never falls back.
+ *   ollama  Ollama only — the Gemini call is skipped entirely, so a broken
+ *           or missing Gemini key cannot cost ~5s of latency first.
+ *   mock    Offline: never contacts a live provider (see
+ *           `createCompletionWithFallback` for the test-environment nuance).
+ *
+ * Read on every request (not at module load) so tests and operators can
+ * change it without restarting the process.
+ */
+export function resolveLlmProvider(): ResolvedLlmProvider {
+  const raw = (process.env.LLM_PROVIDER ?? 'auto').trim().toLowerCase();
+
+  if (raw === '' || raw === 'auto') {
+    return process.env.NODE_ENV === 'test' ? 'mock' : 'gemini';
+  }
+  if (raw === 'gemini' || raw === 'ollama' || raw === 'mock') {
+    return raw;
+  }
+  // Misconfiguration: the offending value appears only in server-side logs
+  // (expose=false keeps it off API responses) — it is a provider name,
+  // never a credential, so it is safe in server logs but pointless for
+  // clients that can only retry.
+  throw new AiServiceError(
+    `LLM_PROVIDER is misconfigured: "${raw}" (expected auto|gemini|ollama|mock).`,
+    500,
+    false,
+    false,
+    false,
+  );
+}
+
 /**
  * Explicit client options so a hung upstream cannot hang the request
  * indefinitely: 30s timeout, one retry for transient failures.
@@ -124,7 +172,7 @@ function getOllamaClient(): OpenAI {
  * Which provider was used for the last successful request.
  * Used for observability/debugging.
  */
-export let lastUsedProvider: 'gemini' | 'ollama' | null = null;
+export let lastUsedProvider: 'gemini' | 'ollama' | 'mock' | null = null;
 
 /**
  * Upper bound on model↔tool round trips per chat request.
@@ -153,6 +201,13 @@ export class AiServiceError extends Error {
     public readonly expose = true,
     /** Whether this error is eligible for fallback to another provider. */
     public readonly fallbackEligible: boolean = false,
+    /**
+     * Whether retrying this exact failure could succeed without a
+     * configuration change. 400/401/403/404 configuration failures are
+     * `false` so callers can fail fast instead of looping; transient
+     * 429/5xx/timeout failures are `true`.
+     */
+    public readonly retryable: boolean = statusCode === 429 || statusCode === 504 || statusCode >= 500,
   ) {
     super(message);
     this.name = 'AiServiceError';
@@ -783,13 +838,18 @@ function sanitizeForLog(err: unknown): string {
  */
 function mapUpstreamError(err: unknown): AiServiceError {
   if (err instanceof OpenAI.APIConnectionTimeoutError) {
-    return new AiServiceError('The AI service timed out. Please try again.', 504, true, true);
+    return new AiServiceError('The AI service timed out. Please try again.', 504, true, true, true);
   }
 
   const status = (err as { status?: number } | null)?.status;
   const code = String((err as { code?: string | number } | null)?.code ?? '').toLowerCase();
   const message = err instanceof Error ? err.message : String(err);
   const detail = `${code} ${message}`.toLowerCase();
+
+  // Single source of truth for "could retrying ever help?" — shared with the
+  // background extraction worker so chat and jobs classify failures alike.
+  // 400/401/403/404 → config (never retryable); 429/5xx/timeout → transient.
+  const { retryable } = classifyProviderFailure({ status, code, message });
 
   // Invalid or revoked credentials (server-side misconfiguration).
   if (
@@ -806,6 +866,7 @@ function mapUpstreamError(err: unknown): AiServiceError {
       502,
       true,
       true, // fallback eligible - local Ollama does not need Gemini credentials
+      retryable, // false: a bad key never fixes itself
     );
   }
 
@@ -822,6 +883,7 @@ function mapUpstreamError(err: unknown): AiServiceError {
       502,
       true,
       false, // NOT fallback eligible - model config issue
+      retryable, // false: a retired model never comes back on retry
     );
   }
 
@@ -833,6 +895,7 @@ function mapUpstreamError(err: unknown): AiServiceError {
         429,
         true,
         true, // fallback eligible - quota on Gemini doesn't mean Ollama has quota issues
+        true,
       );
     }
     return new AiServiceError(
@@ -840,6 +903,7 @@ function mapUpstreamError(err: unknown): AiServiceError {
       429,
       true,
       true, // fallback eligible
+      true,
     );
   }
 
@@ -849,21 +913,25 @@ function mapUpstreamError(err: unknown): AiServiceError {
       502,
       true,
       true, // fallback eligible
+      true,
     );
   }
 
   // 400 errors from Gemini with an invalid API key surface as generic 400s.
-  // Local Ollama does not need Gemini credentials, so treat as fallback-eligible.
+  // Local Ollama does not need Gemini credentials, so treat as
+  // fallback-eligible — but never RETRY the 400 itself (it cannot succeed
+  // until the key is fixed).
   if (status === 400) {
     return new AiServiceError(
       'The AI service is currently unavailable.',
       502,
       true,
       true, // fallback eligible - local Ollama does not need Gemini credentials
+      false, // NOT retryable - configuration error
     );
   }
 
-  return new AiServiceError('The AI service is currently unavailable.', 502, true, false);
+  return new AiServiceError('The AI service is currently unavailable.', 502, true, false, retryable);
 }
 
 // ---------------------------------------------------------------------------
@@ -916,9 +984,52 @@ async function createCompletionWithProvider(
 }
 
 /**
- * Invoke Gemini with fallback to Ollama on eligible failures.
- * Falls back only for: timeout, network, rate limit, quota, 5xx errors.
- * Does NOT fall back for: 400 (validation), 401/403 (auth), 404 (model not found).
+ * Build a deterministic offline chat completion for `LLM_PROVIDER=mock`.
+ * Performs NO network I/O — used when no live provider is wanted outside
+ * the test environment (inside tests the `openai` module itself is the
+ * double, so the SDK path is taken instead).
+ */
+function offlineMockCompletion(params: CompletionParams): OpenAI.Chat.ChatCompletion {
+  return {
+    id: `chatcmpl-mock-${Date.now()}`,
+    object: 'chat.completion',
+    created: Math.floor(Date.now() / 1000),
+    model: typeof params.model === 'string' ? params.model : 'mock',
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: 'assistant',
+          content:
+            'LLM_PROVIDER=mock: no live language model is configured, so this is a canned offline reply.',
+        },
+        finish_reason: 'stop',
+        logprobs: null,
+      },
+    ],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  } as OpenAI.Chat.ChatCompletion;
+}
+
+/**
+ * Invoke the configured LLM provider.
+ *
+ * Routing is driven by `LLM_PROVIDER` (see `resolveLlmProvider`):
+ *
+ *   `ollama`  → Ollama ONLY. Gemini is never contacted, so a broken or
+ *               missing Gemini key costs zero latency instead of ~5s of
+ *               timeout before fallback.
+ *   `mock`    → never contacts a live provider. Under NODE_ENV=test the
+ *               `openai` module is replaced by a test double
+ *               (tests/helpers/geminiMocks.ts), so the mock provider drives
+ *               the SAME SDK path the suite already intercepts — the suite
+ *               stays offline while still exercising the real chat pipeline.
+ *               Outside test there is no double to intercept, so a
+ *               deterministic offline completion is returned instead.
+ *   `gemini`  → Gemini ONLY, no fallback (explicit operator choice).
+ *   `auto`    → the pre-existing behaviour: Gemini first, fall back to
+ *               Ollama only for fallback-eligible failures (timeout,
+ *               network, rate limit, quota, 5xx, bad credentials).
  *
  * Exported in M6 Phase 1 so the orchestrator/agents reuse this exact
  * provider path (single abstraction, same auth/fallback rules) instead of
@@ -927,24 +1038,47 @@ async function createCompletionWithProvider(
 export async function createCompletionWithFallback(
   params: CompletionParams,
 ): Promise<OpenAI.Chat.ChatCompletion> {
-  // Try Gemini first
+  const choice = resolveLlmProvider();
+
+  // --- LLM_PROVIDER=ollama: skip Gemini completely (no wasted 5s wait). ---
+  if (choice === 'ollama') {
+    try {
+      return await createCompletionWithProvider('ollama', params);
+    } catch (err) {
+      console.error('[ai.service] Ollama request failed:', sanitizeForLog(err));
+      throw err;
+    }
+  }
+
+  // --- LLM_PROVIDER=mock: never contact a live provider. ---
+  if (choice === 'mock') {
+    if (process.env.NODE_ENV !== 'test') {
+      lastUsedProvider = 'mock';
+      return offlineMockCompletion(params);
+    }
+    // NODE_ENV=test: the `openai` module is a test double here, so fall
+    // through to the SDK path — that IS this environment's mock provider.
+  }
+
+  // --- Gemini first (explicit `gemini`, `auto`, or test `mock`). ---
+  // Only `auto`/test-`mock` keep the historical fallback to Ollama; an
+  // explicit `LLM_PROVIDER=gemini` means exactly that.
+  const allowFallback = choice !== 'gemini';
+
   try {
     return await createCompletionWithProvider('gemini', params);
   } catch (err) {
-    if (err instanceof AiServiceError) {
-      // Check if error is eligible for fallback
-      if (err.fallbackEligible) {
-        console.warn(`[ai.service] Gemini failed with ${err.statusCode}, falling back to Ollama`);
-        try {
-          return await createCompletionWithProvider('ollama', params);
-        } catch (ollamaErr) {
-          console.error('[ai.service] Ollama fallback also failed:', sanitizeForLog(ollamaErr));
-          // Preserve the original, client-safe Gemini error. The fallback
-          // failure is an operational detail (logged above), not something
-          // that should change the user-facing contract or leak provider
-          // internals into the API response.
-          throw err;
-        }
+    if (allowFallback && err instanceof AiServiceError && err.fallbackEligible) {
+      console.warn(`[ai.service] Gemini failed with ${err.statusCode}, falling back to Ollama`);
+      try {
+        return await createCompletionWithProvider('ollama', params);
+      } catch (ollamaErr) {
+        console.error('[ai.service] Ollama fallback also failed:', sanitizeForLog(ollamaErr));
+        // Preserve the original, client-safe Gemini error. The fallback
+        // failure is an operational detail (logged above), not something
+        // that should change the user-facing contract or leak provider
+        // internals into the API response.
+        throw err;
       }
     }
     // Not eligible for fallback, or not an AiServiceError - rethrow
@@ -1386,7 +1520,7 @@ export async function chat(
   let finalContent: string | null = null;
   let finalModel = GEMINI_MODEL;
   let finalUsage: ChatResponse['usage'];
-  let toolRoundProvider: 'gemini' | 'ollama' = 'gemini';
+  let toolRoundProvider: 'gemini' | 'ollama' | 'mock' = 'gemini';
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const completion = await createCompletionWithFallback({
