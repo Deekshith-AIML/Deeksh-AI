@@ -31,6 +31,7 @@ import integrationRoutes from './routes/integration.routes.js';
 import memoryRoutes from './routes/memory.routes.js';
 import documentRoutes from './routes/document.routes.js';
 import approvalRoutes from './routes/approval.routes.js';
+import healthRoutes from './routes/health.routes.js';
 import { AuthError } from './services/auth.service.js';
 import { AiServiceError } from './services/ai.service.js';
 
@@ -82,6 +83,8 @@ export function createApp(): Express {
   // -------------------------------------------------------------------------
   // Health check (unauthenticated, returns no user data)
   // -------------------------------------------------------------------------
+
+  app.use('/api/health', healthRoutes);
 
   app.get('/health', (_req: Request, res: Response) => {
     res.status(200).json({ status: 'ok', uptime: process.uptime() });
