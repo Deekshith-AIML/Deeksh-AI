@@ -93,6 +93,7 @@ export const createTaskSchema = z.object({
 /** Schema for `PUT /api/tasks/:id` — all fields optional, at least one required. */
 export const updateTaskSchema = z
   .object({
+    task_id: z.string().uuid('task_id must be a valid uuid').optional(),
     title: z
       .string()
       .trim()

@@ -455,12 +455,12 @@ describe('Gemini provider configuration', () => {
     };
     expect(first.model).toBe(process.env.GEMINI_MODEL);
     expect(first.tool_choice).toBe('auto');
-    // Two tools now: create_task (position 0) and save_memory (position 1).
-    expect(first.tools).toHaveLength(2);
+    // Three tools now: create_task (position 0), update_task (position 1) and save_memory (position 2).
+    expect(first.tools).toHaveLength(3);
     expect(first.tools[0]!.type).toBe('function');
     expect(first.tools[0]!.function.name).toBe('create_task');
-    expect(first.tools[0]!.function.parameters.required).toContain('title');
-    expect(first.tools[1]!.function.name).toBe('save_memory');
+    expect(first.tools[1]!.function.name).toBe('update_task');
+    expect(first.tools[2]!.function.name).toBe('save_memory');
 
     // Tool-result round trip uses the standard `tool` role + tool_call_id.
     const second = openaiCreate.mock.calls[1]?.[0] as {

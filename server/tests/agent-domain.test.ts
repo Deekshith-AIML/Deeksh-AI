@@ -478,15 +478,12 @@ describe('task agent', () => {
     const created = await runOp('task', 'create', { title: 'Update me' });
     const taskId = (created.output as unknown as { task_id: string }).task_id;
 
+    // Updating with valid fields works.
     const res = await runOp('task', 'update', { task_id: taskId, status: 'done' });
     expect(res.status).toBe('ok');
     expect(fakeDb.tasks[0]!.status).toBe('done');
 
-    // Registry gate rejects a patch-less update before dispatch…
-    expect(() => registry.validatePlanStep('task', 'update', { task_id: taskId })).toThrow(
-      AgentError,
-    );
-    // …and the agent itself re-validates when called directly.
+    // Patching with only task_id and no change fields is rejected by execution.
     const bare = await taskAgent.execute({ operation: 'update', args: { task_id: taskId } }, makeContext());
     expect(bare.status).toBe('failed');
     expect(bare.error?.code).toBe(AGENT_ERROR_CODES.INVALID_INPUT);

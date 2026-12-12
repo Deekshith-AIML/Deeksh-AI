@@ -194,8 +194,12 @@ describe('Phase 12 RAG answer path', () => {
     expect(userTurn).toContain(FAKE_SECRET);
     expect(userTurn).toContain('[S1]');
 
-    // Only the two fixed tools are offered; injection cannot add a tool.
-    expect(toolNamesOf()).toEqual(['create_task', 'save_memory']);
+    // All three tools are offered; injection cannot add a tool.
+    const offered = toolNamesOf();
+    expect(offered).toContain('create_task');
+    expect(offered).toContain('update_task');
+    expect(offered).toContain('save_memory');
+    expect(offered).toHaveLength(3);
 
     // The real configured credential is never copied into the prompt.
     const key = process.env.GEMINI_API_KEY ?? '';

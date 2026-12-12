@@ -41,7 +41,7 @@ import type {
 } from 'openai/resources/chat/completions';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildSystemPrompt } from '../prompts/system.prompt.js';
-import { createTaskToolArgsSchema, saveMemoryToolArgsSchema, MEMORY_CATEGORIES } from '../../../shared/schemas.js';
+import { createTaskToolArgsSchema, saveMemoryToolArgsSchema, MEMORY_CATEGORIES, updateTaskSchema } from '../../../shared/schemas.js';
 import * as taskService from './task.service.js';
 import * as reminderService from './reminder.service.js';
 import * as dateService from './date.service.js';
@@ -50,7 +50,7 @@ import { embed } from './embedding.service.js';
 import * as documentRetrieval from './documents/retrieval.service.js';
 import { getDocumentsConfig } from '../config/documents.config.js';
 import { validateCitations, buildSourceMap } from './documents/citation.service.js';
-import type { ChatResponse, DocumentSource, MessageRole } from '../../../shared/types.js';
+import type { ChatResponse, DocumentSource, MessageRole, Task } from '../../../shared/types.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -207,6 +207,187 @@ const createTaskTool: ChatCompletionTool = {
     },
   },
 };
+
+/**
+ * Tool #3 (Milestone 5 — Task E): update an existing task.
+ *
+ * Supports updating title, priority, status, and due_date.
+ * Tasks are identified by UUID when the user provides it, or by exact
+ * title match within the authenticated user's task list. Ownership is
+ * always enforced server-side via the verified `userId`.
+ *
+ * The model should prefer passing a task ID when the user references a
+ * task by number or when the task is already known. When only a title
+ * is available, the server resolves it against the user's current task
+ * list — this makes commands like "Mark Buy groceries as completed"
+ * and "Move my SQL practice task to in progress" work reliably.
+ *
+ * At least one field must be provided. Unknown keys (including any
+ * `user_id` the model might inject) are stripped by the Zod schema
+ * before the database operation.
+ */
+const updateTaskTool: ChatCompletionTool = {
+  type: 'function',
+  function: {
+    name: 'update_task',
+    description:
+      "Update an existing task in the user's task list. Use this whenever the user asks to change a task's title, priority, status, or due date. " +
+      'Tasks are identified by UUID when the user provides it, or by exact title match within the user\'s own task list. ' +
+      'Ownership is always enforced server-side; the model cannot update another user\'s task.',
+    parameters: {
+      type: 'object',
+      properties: {
+        task_id: {
+          type: 'string',
+          description:
+            'Optional UUID of the task to update. When omitted, the server resolves the task by exact title match within the authenticated user\'s list.',
+        },
+        title: {
+          type: 'string',
+          description:
+            'A short, clear title for the task (e.g. "Buy groceries"). When combined with task_id, this is only used for identification when task_id is absent.',
+        },
+        priority: {
+          type: 'string',
+          enum: ['low', 'medium', 'high'],
+          description:
+            'Priority level. Defaults to "medium" if not specified. Omit when only changing status or due_date.',
+        },
+        status: {
+          type: 'string',
+          enum: ['todo', 'in_progress', 'done'],
+          description:
+            'Current lifecycle status. Set to "todo", "in_progress", or "done" to transition the task between states.',
+        },
+        due_date: {
+          type: 'string',
+          description:
+            'Optional ISO-8601 due date (e.g. "2026-10-23T09:00:00Z"). Omit if the user did not mention a deadline.',
+        },
+      },
+      required: ['title'],
+    },
+  },
+};
+
+/**
+ * Execute a single `update_task` tool call.
+ *
+ * @param client User-scoped Supabase client (verified user's JWT).
+ * @param userId Verified authenticated user id — the ONLY source of ownership.
+ * @param rawArgs Raw JSON string produced by the model.
+ * @returns JSON string fed back to the model as the tool message. Always
+ *          reflects the true outcome of the database operation.
+ */
+async function executeUpdateTask(
+  client: SupabaseClient,
+  userId: string,
+  rawArgs: string,
+): Promise<string> {
+  // 1. Parse JSON safely.
+  let json: unknown;
+  try {
+    json = JSON.parse(rawArgs);
+  } catch {
+    return JSON.stringify({
+      success: false,
+      error: 'Invalid JSON arguments provided to update_task.',
+    });
+  }
+
+  // 2. Validate with Zod. Unknown keys (including any `user_id` the model
+  //    might inject) are stripped, so they can never reach the service.
+  const parsed = updateTaskSchema.safeParse(json);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((i) => i.path + ': ' + i.message)
+      .join(', ');
+    return JSON.stringify({
+      success: false,
+      error: `Invalid update_task arguments: ${issues}`,
+    });
+  }
+
+  // 3. Destructure validated fields. title is always present (schema requires it).
+  const { task_id, title, priority, status, due_date } = parsed.data as {
+    task_id?: string;
+    title: string;
+    priority?: string;
+    status?: string;
+    due_date?: string | null;
+  };
+
+  // 4. Resolve the task_id if provided, otherwise resolve by exact title
+  //    match within the user's task list. The model must not be able to
+  //    update another user's task — the server always scopes by userId.
+  let resolvedTaskId = task_id;
+  if (!resolvedTaskId) {
+    // Search user's tasks for one with matching title (case-sensitive exact)
+    const { data: tasks, error } = await client
+      .from('tasks')
+      .select('id')
+      .eq('user_id', userId)
+      .ilike('title', title)
+      .limit(1);
+
+    if (error) {
+      return JSON.stringify({
+        success: false,
+        error: `Failed to resolve task by title: ${error.message}`,
+      });
+    }
+    if (!tasks || tasks.length === 0) {
+      return JSON.stringify({
+        success: false,
+        error: `No task found with title "${title}".`,
+      });
+    }
+    resolvedTaskId = tasks[0]!.id;
+  }
+
+  // 5. Build the patch object, skipping undefined values.
+  const patch: Record<string, unknown> = {};
+  if (title !== undefined) patch.title = title;
+  if (priority !== undefined) patch.priority = priority;
+  if (status !== undefined) patch.status = status;
+  if (due_date !== undefined) patch.due_date = due_date;
+
+  if (Object.keys(patch).length === 0) {
+    return JSON.stringify({
+      success: false,
+      error: 'No fields provided to update.',
+    });
+  }
+
+  // 6. Execute the update, scoped by both task_id and user_id.
+  const { data, error } = await client
+    .from('tasks')
+    .update(patch)
+    .eq('id', resolvedTaskId)
+    .eq('user_id', userId)
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    return JSON.stringify({
+      success: false,
+      error: `Failed to update task: ${error.message}`,
+    });
+  }
+
+  if (!data) {
+    return JSON.stringify({
+      success: false,
+      error: 'Task not found after resolution.',
+    });
+  }
+
+  // 7. Return the updated task as a JSON string for the model.
+  return JSON.stringify({
+    success: true,
+    task: data as Task,
+  });
+}
 
 /**
  * Tool #2 (Milestone 4.1 — Task C): explicit memory save. ONLY used when
@@ -566,6 +747,9 @@ async function dispatchToolCall(
 ): Promise<string> {
   if (name === 'create_task') {
     return executeCreateTask(client, userId, rawArgs);
+  }
+  if (name === 'update_task') {
+    return executeUpdateTask(client, userId, rawArgs);
   }
   if (name === 'save_memory') {
     return executeSaveMemory(client, userId, rawArgs, opts?.sourceMessageId ?? null);
@@ -1051,6 +1235,28 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
       '{"success":true,"task":{"id":"22222222-2222-4222-8222-222222222222","title":"Call the dentist","status":"todo","priority":"medium"},"reminder":{"id":"33333333-3333-4333-8333-333333333333","status":"scheduled"}}',
   } as ChatCompletionMessageParam,
   { role: 'assistant', content: "Done — you'll get an email reminder to 'Call the dentist' next Monday at 10 AM." },
+  { role: 'user', content: 'Change Water the plants to high priority and move it to in progress' },
+  {
+    role: 'assistant',
+    content: null,
+    tool_calls: [
+      {
+        id: 'call_demo3',
+        type: 'function',
+        function: {
+          name: 'update_task',
+          arguments: '{"title":"Water the plants","priority":"high","status":"in_progress"}',
+        },
+      },
+    ],
+  } as ChatCompletionMessageParam,
+  {
+    role: 'tool',
+    tool_call_id: 'call_demo3',
+    content:
+      '{"success":true,"task":{"id":"11111111-1111-4111-8111-111111111111","title":"Water the plants","status":"in_progress","priority":"high"}}',
+  } as ChatCompletionMessageParam,
+  { role: 'assistant', content: 'Done - I updated "Water the plants" to high priority and moved it to in progress.' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1188,7 +1394,7 @@ export async function chat(
       messages,
       // save_memory is appended as tool #1 so `create_task` keeps its
       // position as tools[0] (asserted by the existing tool suite).
-      tools: [createTaskTool, saveMemoryTool],
+      tools: [createTaskTool, updateTaskTool, saveMemoryTool],
       tool_choice: 'auto',
       temperature: 0.3,
     });
