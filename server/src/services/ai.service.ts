@@ -1429,6 +1429,89 @@ function findEmbeddedToolCallPayload(content: string): EmbeddedToolCallPayload |
       end: i + raw.length,
     };
   }
+
+  // Function-call syntax fallback: `play_media(query="…", platform="youtube")`
+  // written into prose or a Markdown fence. Only KNOWN tool names with
+  // parseable keyword arguments are trusted, so ordinary code/prose like
+  // `print("hi")` or `max(a, b)` is never mistaken for a tool call.
+  return findFunctionCallPayload(content);
+}
+
+/** Tool names this server actually dispatches (gate for syntax recovery). */
+const RECOVERABLE_TOOL_NAMES = new Set([
+  'create_task',
+  'update_task',
+  'save_memory',
+  'web_search',
+  'play_media',
+]);
+
+const FUNCTION_CALL_RE =
+  /\b(create_task|update_task|save_memory|web_search|play_media)\s*\(\s*([\s\S]*?)\)/g;
+
+/**
+ * Parse `key="value", key2='value', flag=true` kwargs ( top-level comma
+ * split respecting quotes). Returns null on positional args or anything
+ * unparseable — best-effort recovery must never guess.
+ */
+function parseFunctionCallKwargs(inner: string): Record<string, string> | null {
+  const parts: string[] = [];
+  let current = '';
+  let quote: string | null = null;
+  let escaped = false;
+  for (const ch of inner) {
+    if (quote) {
+      current += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === ',') {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current);
+
+  const args: Record<string, string> = {};
+  for (const part of parts) {
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]*)$/.exec(part);
+    if (!m) return null;
+    let value = m[2]!.trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    } else if (!/^[A-Za-z0-9_.\-]+$/.test(value)) {
+      return null;
+    }
+    args[m[1]!] = value;
+  }
+  return Object.keys(args).length > 0 ? args : null;
+}
+
+/** Find a `tool_name(kwargs)` call embedded in content, if any. */
+function findFunctionCallPayload(content: string): EmbeddedToolCallPayload | null {
+  FUNCTION_CALL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = FUNCTION_CALL_RE.exec(content)) !== null) {
+    const args = parseFunctionCallKwargs(match[2]!);
+    if (!args) continue;
+    return {
+      entries: [{ name: match[1]!, arguments: args }],
+      start: match.index,
+      end: match.index + match[0].length,
+    };
+  }
   return null;
 }
 
@@ -1447,6 +1530,9 @@ function findEmbeddedToolCallPayload(content: string): EmbeddedToolCallPayload |
  *   3. It writes a BARE JSON payload (`[{"name":…}]` or a single `{…}`
  *      object) into `content` with no marker at all. Same failure as
  *      (1), plus the raw JSON leaks to the user unless stripped.
+ *   4. It writes function-call syntax (`play_media(query="…")`) in prose
+ *      or a Markdown fence instead of structured `tool_calls` — recovered
+ *      by `findFunctionCallPayload` (known tool names only).
  *
  * Returns the input message untouched when no repair is needed;
  * otherwise a shallow copy with `tool_calls` normalized and the marker

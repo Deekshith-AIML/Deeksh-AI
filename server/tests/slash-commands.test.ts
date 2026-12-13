@@ -18,9 +18,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 
-const { openaiCreate } = vi.hoisted(() => ({
+const { openaiCreate, ytsMock } = vi.hoisted(() => ({
   openaiCreate: vi.fn(),
+  ytsMock: vi.fn(),
 }));
+
+vi.mock('yt-search', () => ({ default: ytsMock }));
 
 vi.mock('openai', () => {
   class APIConnectionTimeoutError extends Error {}
@@ -235,6 +238,9 @@ describe('slash-command fast path: /search and /play (Pass 2)', () => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
     delete process.env.TAVILY_API_KEY;
+    // Tier 1 (yt-search) down by default → tier-2 scraper (fetch stub) runs.
+    ytsMock.mockReset();
+    ytsMock.mockRejectedValue(new Error('yt-search down'));
   });
 
   afterEach(() => {
@@ -249,10 +255,54 @@ describe('slash-command fast path: /search and /play (Pass 2)', () => {
     expect(parseSlashCommand('/play lofi beats')).toEqual({
       kind: 'play',
       query: 'lofi beats',
+      platform: 'youtube',
     });
   });
 
+  it('parses natural-language play intents (incl. the "caplay" typo form)', () => {
+    expect(parseSlashCommand('play sahiba song')).toEqual({
+      kind: 'play',
+      query: 'sahiba song',
+      platform: 'youtube',
+    });
+    expect(parseSlashCommand('caplay chuttamalle song')).toEqual({
+      kind: 'play',
+      query: 'chuttamalle song',
+      platform: 'youtube',
+    });
+    expect(parseSlashCommand('please play happy song')).toEqual({
+      kind: 'play',
+      query: 'happy song',
+      platform: 'youtube',
+    });
+    expect(parseSlashCommand('can you play pushpa pushpa song pushpa 2 the rule')).toEqual({
+      kind: 'play',
+      query: 'pushpa pushpa song pushpa 2 the rule',
+      platform: 'youtube',
+    });
+  });
+
+  it('strips a trailing platform suffix ("on spotify" / "on youtube")', () => {
+    expect(parseSlashCommand('play sahiba song on spotify')).toEqual({
+      kind: 'play',
+      query: 'sahiba song',
+      platform: 'spotify',
+    });
+    expect(parseSlashCommand('/play sahiba song on youtube')).toEqual({
+      kind: 'play',
+      query: 'sahiba song',
+      platform: 'youtube',
+    });
+  });
+
+  it('excludes non-media "play…" phrases from the fast path', () => {
+    expect(parseSlashCommand('play a role in the school play')).toBeNull();
+    expect(parseSlashCommand('play around with the settings')).toBeNull();
+    expect(parseSlashCommand('play with my calendar idea')).toBeNull();
+  });
+
   it('/search returns [S#]-formatted web results without calling the LLM', async () => {
+    ytsMock.mockRejectedValue(new Error('yt-search down'));
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,
@@ -318,12 +368,13 @@ describe('slash-command fast path: /search and /play (Pass 2)', () => {
   });
 
   it('/play with an unresolvable query still returns a PLAY_MEDIA action (results page, embedId null)', async () => {
+    ytsMock.mockRejectedValue(new Error('yt-search down'));
     fetchMock.mockRejectedValue(new Error('network down'));
 
     const res = await postChat('/play obscure track xyz');
 
     expect(res.status).toBe(200);
-    expect(res.body.reply).toBe('Playing **obscure track xyz**');
+    expect(res.body.reply).toBe('Opening YouTube search for **obscure track xyz**');
     expect(res.body.client_actions).toEqual([
       {
         type: 'PLAY_MEDIA',
@@ -334,5 +385,39 @@ describe('slash-command fast path: /search and /play (Pass 2)', () => {
       },
     ]);
     expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('natural-language "play sahiba song" hits the fast path (no LLM, PLAY_MEDIA action)', async () => {
+    const html =
+      '<script>var ytInitialData = {"contents":[{"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"Sahiba Song"}]}}}]};</script>';
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => html,
+      json: async () => ({}),
+    });
+
+    const res = await postChat('play sahiba song');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('Playing **Sahiba Song**');
+    expect(res.body.client_actions).toEqual([
+      {
+        type: 'PLAY_MEDIA',
+        title: 'Sahiba Song',
+        url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        embedId: 'dQw4w9WgXcQ',
+        platform: 'youtube',
+      },
+    ]);
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('"play a role…" is NOT intercepted (falls through to the LLM)', async () => {
+    const res = await postChat('play a role in the school play please');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('LLM reply');
+    expect(openaiCreate).toHaveBeenCalled();
   });
 });

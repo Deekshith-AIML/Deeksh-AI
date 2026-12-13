@@ -15,9 +15,12 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const { openaiCreate } = vi.hoisted(() => ({
+const { openaiCreate, ytsMock } = vi.hoisted(() => ({
   openaiCreate: vi.fn(),
+  ytsMock: vi.fn(),
 }));
+
+vi.mock('yt-search', () => ({ default: ytsMock }));
 
 vi.mock('openai', () => {
   class APIConnectionTimeoutError extends Error {}
@@ -99,6 +102,9 @@ describe('web_search / play_media LLM tools (Pass 2)', () => {
     resetFakeSupabase();
     registerUser(TOKEN, USER, 'alice@example.com');
     openaiCreate.mockReset();
+    ytsMock.mockReset();
+    // Tier 1 down by default → tier-2 scraper via the fetch stub.
+    ytsMock.mockRejectedValue(new Error('yt-search down'));
     clearSearchCacheForTests();
     delete process.env.TAVILY_API_KEY;
     stubFetchRouting();
@@ -182,5 +188,28 @@ describe('web_search / play_media LLM tools (Pass 2)', () => {
     // And the raw JSON never reached the user-visible reply.
     expect(out.reply).not.toContain('web_search');
     expect(out.reply).not.toContain('[{');
+  });
+
+  it('recovers a fenced function-call string `play_media(query=…, platform="youtube")` (Ollama quirk)', async () => {
+    const fenced =
+      'Sure! Running it now:\n```\nplay_media(query="lofi beats", platform="youtube")\n```';
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply(fenced))
+      .mockResolvedValueOnce(assistantReply('Playing "Real Song Title" now.'));
+
+    const out = await chat(fakeCreateUserScopedClient(TOKEN), USER, 'play lofi beats');
+
+    expect(out.client_actions).toEqual([
+      {
+        type: 'PLAY_MEDIA',
+        title: 'Real Song Title',
+        url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        embedId: 'dQw4w9WgXcQ',
+        platform: 'youtube',
+      },
+    ]);
+    // The fenced function-call syntax never leaks into the reply.
+    expect(out.reply).not.toContain('play_media(');
+    expect(out.reply).not.toContain('query=');
   });
 });

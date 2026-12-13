@@ -2,20 +2,22 @@
  * services/media.service.ts
  * -------------------------
  * Zero-cost media resolver for the chat (`play_media` tool + `/play`
- * slash command).
+ * slash command + natural-language "play …" fast path).
  *
- * YouTube (default): fetches the public search-results page and extracts
- * the first playable `videoId` + title from `ytInitialData`, skipping ad
- * slots and Shorts renderers. No API key, no OAuth, no cost.
+ * YouTube (default) resolves through three tiers, all free:
+ *   Tier 1: `yt-search` — structured top-video lookup (no HTML scraping).
+ *   Tier 2: `youtube.com/results` ytInitialData scraper (backup).
+ *   Tier 3: results-page URL with `embedId: null` (client opens a tab).
  *
- * Spotify / any failure: returns a clean search-page URL with
- * `embedId: null` — the client opens it in a new tab instead of embedding.
+ * Spotify short-circuits straight to its search-page URL.
  *
  * SECURITY: this only ever constructs public youtube.com / spotify.com
  * URLs from a server-extracted 11-char video id (charset-validated) and
  * the user's own query text (URL-encoded). Nothing user-supplied reaches
  * an iframe `src` unencoded.
  */
+
+import yts from 'yt-search';
 
 export type MediaPlatform = 'youtube' | 'spotify';
 
@@ -125,6 +127,9 @@ function extractFirstPlayableVideo(html: string): { videoId: string; title: stri
 /**
  * Resolve a search query to a playable track on the requested platform.
  * Never throws — failures degrade to the platform's search page.
+ *
+ * YouTube tiers: (1) yt-search structured lookup, (2) ytInitialData
+ * scraper, (3) results-page fallback URL. Spotify goes straight to tier 3.
  */
 export async function resolveMediaTrack(
   query: string,
@@ -138,11 +143,80 @@ export async function resolveMediaTrack(
     return fallbackTrack(trimmed, platform);
   }
 
+  // Tier 1: yt-search structured lookup (robust for regional tracks like
+  // "Chuttamalle"/"Sahiba" where HTML scraping is unreliable).
+  const tier1 = await searchViaYtSearch(trimmed).catch(() => null);
+  if (tier1) {
+    return {
+      title: tier1.title,
+      url: `https://www.youtube.com/watch?v=${tier1.videoId}`,
+      embedId: tier1.videoId,
+      platform: 'youtube',
+    };
+  }
+
+  // Tier 2: youtube.com/results ytInitialData scraper (backup).
+  const tier2 = await scrapeYouTubeResults(trimmed).catch(() => null);
+  if (tier2) {
+    return {
+      title: tier2.title,
+      url: `https://www.youtube.com/watch?v=${tier2.videoId}`,
+      embedId: tier2.videoId,
+      platform: 'youtube',
+    };
+  }
+
+  // Tier 3: search-page fallback (client opens results in a tab).
+  return fallbackTrack(trimmed, platform);
+}
+
+const VIDEO_ID_VALID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+/**
+ * Tier 1 — yt-search. Prefers the first result that looks like a full
+ * track (duration ≥ 45s, skipping Shorts) among the top few; falls back
+ * to the very first result. 6s hard timeout (yt-search has none built in).
+ */
+async function searchViaYtSearch(
+  query: string,
+): Promise<{ videoId: string; title: string } | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('yt-search timed out')), REQUEST_TIMEOUT_MS);
+  });
+
+  let result: Awaited<ReturnType<typeof yts>>;
+  try {
+    result = await Promise.race([yts(query), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  const videos = Array.isArray(result?.videos) ? result.videos : [];
+  const usable = videos
+    .filter((v) => typeof v?.videoId === 'string' && VIDEO_ID_VALID_RE.test(v.videoId))
+    .slice(0, 5);
+  if (usable.length === 0) return null;
+
+  const fullTrack =
+    usable.find((v) => typeof v.duration?.seconds === 'number' && v.duration.seconds >= 45) ??
+    usable[0]!;
+
+  return {
+    videoId: fullTrack.videoId,
+    title: typeof fullTrack.title === 'string' && fullTrack.title.trim() ? fullTrack.title : query,
+  };
+}
+
+/** Tier 2 — fetch youtube.com/results and scrape ytInitialData. */
+async function scrapeYouTubeResults(
+  query: string,
+): Promise<{ videoId: string; title: string } | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const res = await fetch(
-      `https://www.youtube.com/results?search_query=${encodeURIComponent(trimmed)}`,
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
       {
         headers: {
           'User-Agent': USER_AGENT,
@@ -151,24 +225,19 @@ export async function resolveMediaTrack(
         signal: controller.signal,
       },
     );
-    if (!res.ok) return fallbackTrack(trimmed, platform);
+    if (!res.ok) return null;
 
     const html = await res.text();
     const extracted = extractFirstPlayableVideo(html);
-    if (!extracted) return fallbackTrack(trimmed, platform);
+    if (!extracted) return null;
 
-    return {
-      title: extracted.title,
-      url: `https://www.youtube.com/watch?v=${extracted.videoId}`,
-      embedId: extracted.videoId,
-      platform: 'youtube',
-    };
+    return { videoId: extracted.videoId, title: extracted.title };
   } catch (err) {
     console.warn(
-      '[media] YouTube lookup failed, using search-page fallback:',
+      '[media] YouTube scrape failed (tier 2):',
       err instanceof Error ? err.message : String(err),
     );
-    return fallbackTrack(trimmed, platform);
+    return null;
   } finally {
     clearTimeout(timer);
   }

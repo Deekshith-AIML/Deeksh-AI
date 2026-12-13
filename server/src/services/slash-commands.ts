@@ -11,6 +11,7 @@
  *   /done <title-or-id>                  → mark the matching OPEN task done
  *   /search <query>                      → zero-cost web search (Tavily/DDG)
  *   /play <song query>                   → resolve a playable track
+ *   play <song> (natural language)       → same as /play (see below)
  *
  * SECURITY: everything runs under the verified identity. `userId` comes
  * from the auth middleware (never the message text) and task operations go
@@ -29,7 +30,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ChatResponse, TaskPriority } from '../../../shared/types.js';
 import * as taskService from './task.service.js';
 import { searchWeb } from './search.service.js';
-import { resolveMediaTrack } from './media.service.js';
+import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
 
 // ---------------------------------------------------------------------------
 // Parsing (pure — unit-testable without a database)
@@ -39,7 +40,7 @@ export type SlashCommand =
   | { kind: 'todo'; title: string; priority: TaskPriority }
   | { kind: 'done'; target: string }
   | { kind: 'search'; query: string }
-  | { kind: 'play'; query: string };
+  | { kind: 'play'; query: string; platform: MediaPlatform };
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -52,10 +53,48 @@ function normalizeTitle(title: string): string {
 /**
  * Parse a chat message into a slash command, or null when the message is
  * not a slash command (the caller then runs the normal LLM chat flow).
+ *
+ * Also recognizes natural-language playback intents ("play sahiba song",
+ * "caplay chuttamalle song", "please play X on spotify") so plain-English
+ * requests never reach the (hallucination-prone) local LLM. Task-like
+ * phrases ("play a role…", "play around with…") are excluded.
  */
+const NL_PLAY_RE =
+  /^(?:can\s+you\s+|can\s+|please\s+|hey\s+deeksh[,\s]+)?(?:can\s+play|ca?play|play)\s+(.+)$/i;
+/** Tails that are NOT media intents even though they start with "play". */
+const NL_PLAY_EXCLUDE_RE = /^(a\s+role\b|around\b|with\b|along\s+with\b|games?\b)/i;
+/** Long sentences are conversation, not commands (let the LLM handle them). */
+const NL_PLAY_MAX_QUERY_CHARS = 120;
+
+/** Strip a trailing "on youtube" / "on spotify" platform suffix. */
+function extractPlayPlatform(text: string): { query: string; platform: MediaPlatform } {
+  const m = /\s+on\s+(youtube|spotify)\s*\.?\s*$/i.exec(text);
+  if (m) {
+    return {
+      query: text.slice(0, m.index).trim(),
+      platform: m[1]!.toLowerCase() as MediaPlatform,
+    };
+  }
+  return { query: text.trim(), platform: 'youtube' };
+}
+
+/** Natural-language playback intent → play command (null when not media). */
+function parseNaturalLanguagePlay(trimmed: string): SlashCommand | null {
+  const m = NL_PLAY_RE.exec(trimmed);
+  if (!m) return null;
+  const tail = m[1]!.trim();
+  if (!tail || tail.length > NL_PLAY_MAX_QUERY_CHARS) return null;
+  if (NL_PLAY_EXCLUDE_RE.test(tail)) return null;
+  const { query, platform } = extractPlayPlatform(tail);
+  if (!query) return null;
+  return { kind: 'play', query, platform };
+}
+
 export function parseSlashCommand(message: string): SlashCommand | null {
   const trimmed = message.trim();
-  if (!trimmed.startsWith('/')) return null;
+  if (!trimmed.startsWith('/')) {
+    return parseNaturalLanguagePlay(trimmed);
+  }
 
   const spaceIdx = trimmed.indexOf(' ');
   const command = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
@@ -82,7 +121,8 @@ export function parseSlashCommand(message: string): SlashCommand | null {
   }
 
   if (command === '/play') {
-    return { kind: 'play', query: rest };
+    const { query, platform } = extractPlayPlatform(rest);
+    return { kind: 'play', query, platform };
   }
 
   return null;
@@ -154,9 +194,14 @@ export async function executeSlashCommand(
     if (!query) {
       return slashReply('Usage: /play <song or video> — e.g. /play lofi beats to relax', false);
     }
-    const track = await resolveMediaTrack(query);
+    const track = await resolveMediaTrack(query, command.platform);
+    const reply = track.embedId
+      ? `Playing **${track.title}**`
+      : track.platform === 'spotify'
+        ? `Opening Spotify search for **${query}**`
+        : `Opening YouTube search for **${query}**`;
     return {
-      reply: `Playing **${track.title}**`,
+      reply,
       model: SLASH_MODEL,
       tasks_changed: false,
       document_context_used: false,
