@@ -21,7 +21,14 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { embed, getActiveSpace, assertStorableInIndex } from './embedding.service.js';
+import {
+  embed,
+  getActiveSpace,
+  assertStorableInIndex,
+  resolveIndexDimension,
+  memoryMatchRpc,
+  embeddingColumnsFor,
+} from './embedding.service.js';
 import { looksLikeCredential } from './credential.guard.js';
 import type { Memory, MemoryCategory, MemoryStatus, MemorySearchResponse, IntegrationGrant } from '../../../shared/types.js';
 
@@ -58,8 +65,18 @@ export async function retrieveMemories(
   const threshold = options.threshold ?? 0.65;
   const maxResults = options.maxResults ?? 8;
   const queryText = options.queryText?.trim() ? options.queryText.trim() : null;
+
+  // Dimension-scoped routing (migration 0018): validate the vector length
+  // BEFORE it reaches pgvector, then call the matching RPC — a 768 query
+  // never touches the 1536 index and vice versa. Legacy/empty vectors
+  // (`[]`, `[0.1]`) fall back to the active space so lexical-only search
+  // keeps working. A supported-dimension vector that does not match the
+  // active space throws a typed SPACE_MISMATCH (statusCode 400).
+  const dimension = resolveIndexDimension(queryEmbedding.length);
+  const rpcName = memoryMatchRpc(dimension);
+
   // Call PostgreSQL function through Supabase RPC
-  const { data, error } = await (client as any).rpc('match_memories', {
+  const { data, error } = await (client as any).rpc(rpcName, {
     query_embedding: queryEmbedding,
     p_user_id: userId,
     match_threshold: threshold,
@@ -71,7 +88,7 @@ export async function retrieveMemories(
   if (error) {
     // Graceful fallback: if function unavailable (pgvector missing locally),
     // return empty rather than break chat. Log for ops, never crash chat.
-    console.warn('[memory.retrieve] match_memories RPC failed (pgvector may not be installed):', error.message);
+    console.warn(`[memory.retrieve] ${rpcName} RPC failed (pgvector may not be installed):`, error.message);
     return { memories: [], count: 0 };
   }
 
@@ -120,9 +137,10 @@ export async function createMemory(
   const embedding = await embed(input.content.trim(), { role: 'document' });
 
   // M4.1: provider/model/dimension metadata comes from the ACTIVE embedding
-  // space (never hardcoded), and the vector must actually belong to the
-  // vector(1536) searchable index — incompatible spaces are refused with
-  // SPACE_MISMATCH instead of being padded/truncated.
+  // space (never hardcoded), and the vector must actually belong to a
+  // supported searchable index (1536 or 768 after migration 0018) —
+  // incompatible spaces are refused with SPACE_MISMATCH instead of being
+  // padded/truncated.
   const activeSpace = getActiveSpace();
   assertStorableInIndex({ vector: embedding, provider: activeSpace.provider, model: activeSpace.model, dimension: embedding.length }, activeSpace);
 
@@ -189,9 +207,10 @@ async function createMemoryInternal(
   const embedding = await embed(input.content.trim(), { role: 'document' });
 
   // M4.1: provider/model/dimension metadata comes from the ACTIVE embedding
-  // space (never hardcoded), and the vector must actually belong to the
-  // vector(1536) searchable index — incompatible spaces are refused with
-  // SPACE_MISMATCH instead of being padded/truncated.
+  // space (never hardcoded), and the vector must actually belong to a
+  // supported searchable index (1536 or 768 after migration 0018) —
+  // incompatible spaces are refused with SPACE_MISMATCH instead of being
+  // padded/truncated.
   const activeSpace = getActiveSpace();
   assertStorableInIndex({ vector: embedding, provider: activeSpace.provider, model: activeSpace.model, dimension: embedding.length }, activeSpace);
 
@@ -200,7 +219,10 @@ async function createMemoryInternal(
     content: input.content.trim(),
     content_summary: input.content.trim().slice(0, 200) + (input.content.length > 200 ? '...' : ''),
     category: (input.category ?? 'other') as MemoryCategory,
-    embedding,
+    // Dimension-scoped columns (migration 0018): exactly one of
+    // `embedding` (1536) / `embedding_768` (768) is populated and the other
+    // stays NULL; `embedding_dimensions` records which space this row is in.
+    ...embeddingColumnsFor(embedding),
     source_message_id: input.sourceMessageId ?? null,
     source_evidence: input.evidence?.trim().slice(0, 500) ?? null,
     confidence: (input.confidence ?? 'medium') as 'low' | 'medium' | 'high',
@@ -212,7 +234,6 @@ async function createMemoryInternal(
     extraction_timestamp: new Date().toISOString(),
     embedding_provider: activeSpace.provider,
     embedding_model_version: activeSpace.model,
-    embedding_dimensions: embedding.length,
   }).select().single();
 
   const result = inserted as { data?: Record<string, unknown>; error?: { message: string; code?: string } | null } | null;

@@ -3,7 +3,8 @@
  * --------------------------------------
  * Semantic document retrieval (Milestone 5).
  *
- * Uses the `match_document_chunks` PostgreSQL RPC (not PostgREST filters).
+ * Uses the dimension-scoped `match_document_chunks` /
+ * `match_document_chunks_768` PostgreSQL RPC (not PostgREST filters).
  * Enforces user ownership, ready-only filtering, optional document scoping,
  * similarity threshold, and strict result limits.
  *
@@ -13,6 +14,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getDocumentsConfig } from '../../config/documents.config.js';
+import { resolveIndexDimension, documentMatchRpc } from '../embedding.service.js';
 import { DocumentError } from './errors.js';
 
 export interface DocumentChunkHit {
@@ -155,7 +157,8 @@ export async function assertSearchableDocumentScope(
  *
  * @param client        User-scoped Supabase client (RLS applies).
  * @param userId        Verified user id.
- * @param queryEmbedding  Pre-computed query embedding (1536-dim).
+ * @param queryEmbedding  Pre-computed query embedding (768- or 1536-dim;
+ *                        routed to the matching dimension-scoped RPC).
  * @param options       Optional scoping/threshold/limit.
  */
 export async function searchDocumentChunks(
@@ -168,7 +171,15 @@ export async function searchDocumentChunks(
   const threshold = options.threshold ?? config.retrievalThreshold;
   const maxResults = Math.min(Math.max(options.maxResults ?? config.retrievalTopK, 1), 50);
 
-  const { data, error } = await (client as any).rpc('match_document_chunks', {
+  // Dimension-scoped routing (migration 0018): validate the vector length
+  // BEFORE it reaches pgvector, then call the matching RPC — a 768 query
+  // never touches the 1536 index and vice versa. A supported-dimension
+  // vector that does not match the active space throws a typed
+  // SPACE_MISMATCH (statusCode 400) instead of silently mixing spaces.
+  const dimension = resolveIndexDimension(queryEmbedding.length);
+  const rpcName = documentMatchRpc(dimension);
+
+  const { data, error } = await (client as any).rpc(rpcName, {
     query_embedding: queryEmbedding,
     p_user_id: userId,
     match_threshold: threshold,
@@ -177,7 +188,7 @@ export async function searchDocumentChunks(
   });
 
   if (error) {
-    console.warn('[documents.retrieve] match_document_chunks RPC failed:', error.message);
+    console.warn(`[documents.retrieve] ${rpcName} RPC failed:`, error.message);
     if (options.throwOnError) {
       throw new DocumentError(
         'Search is temporarily unavailable. Please try again.',

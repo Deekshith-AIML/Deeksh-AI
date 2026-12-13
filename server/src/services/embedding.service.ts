@@ -10,13 +10,20 @@
  *           Sources inspected 2026-11: ai.google.dev/gemini-api/docs/embeddings
  *           and ai.google.dev/api/embeddings.
  * Isolated: Ollama `embeddinggemma` via `POST /api/embed` (native 768 dims —
- *           a DIFFERENT vector space; it can never serve the 1536-dim
- *           searchable index and is evaluated in isolation only).
+ *           a DIFFERENT vector space). Migration
+ *           `0018_embedding_dimension_support.sql` gives it its own
+ *           `embedding_768` column, HNSW index and `*_768` RPCs, so the
+ *           768 and 1536 spaces coexist side by side and are NEVER mixed
+ *           inside a single column or index.
  *
  * Rules enforced here:
  * - One active embedding model per searchable index: provider/model/dimension
  *   metadata plus explicit space-compatibility checks. NEVER silent padding
  *   or truncation of vectors — incompatibility raises a typed error.
+ * - Dimension-scoped routing: writes and similarity queries go to the column
+ *   and RPC matching the vector's dimension (`embedding` / `match_*` for 1536,
+ *   `embedding_768` / `match_*_768` for 768). Query vector length is validated
+ *   BEFORE it reaches pgvector.
  * - `task_type` is NOT supported by `gemini-embedding-2` (official docs), so
  *   the task is carried as a prompt instruction, applied consistently on both
  *   sides of retrieval (asymmetric format from the official docs):
@@ -39,13 +46,20 @@
 
 import { z } from 'zod';
 
-/** Searchable index dimension lock (vector(1536) in 0005_memory_engine.sql). */
+/** Primary searchable index dimension (vector(1536) in 0005_memory_engine.sql). */
 export const EMBEDDING_DIMENSION = 1536;
+/** Isolated 768-dim index (embedding_768 in 0018_embedding_dimension_support.sql). */
+export const EMBEDDING_DIMENSION_768 = 768;
 export const EMBEDDING_PROVIDER_DEFAULT = 'gemini';
 export const GEMINI_EMBED_MODEL = 'gemini-embedding-2';
 export const OLLAMA_EMBED_MODEL = 'embeddinggemma';
-/** embeddinggemma native output (MRL-capable 768; NOT compatible with 1536). */
-export const OLLAMA_EMBED_DIMENSION = 768;
+/** embeddinggemma native output (MRL-capable 768; a SEPARATE space from 1536). */
+export const OLLAMA_EMBED_DIMENSION = EMBEDDING_DIMENSION_768;
+/** Dimensions that have a real column + HNSW index + RPC in the database. */
+export const SUPPORTED_INDEX_DIMENSIONS: ReadonlySet<number> = new Set([
+  EMBEDDING_DIMENSION,
+  EMBEDDING_DIMENSION_768,
+]);
 /** Gemini is a warm cloud API — 30s is generous. */
 export const GEMINI_TIMEOUT_MS_DEFAULT = 30_000;
 /** Ollama loads the model into memory on FIRST use (observed ~40–55s cold). */
@@ -77,7 +91,16 @@ export type EmbeddingErrorCode =
   | 'FAIL';
 
 export class EmbeddingServiceError extends Error {
-  constructor(message: string, public readonly code?: EmbeddingErrorCode) {
+  constructor(
+    message: string,
+    public readonly code?: EmbeddingErrorCode,
+    /**
+     * Optional HTTP status understood by the central error handler.
+     * Query-dimension guards (client-supplied vectors) set 400; provider and
+     * configuration failures leave it undefined so they surface as 500.
+     */
+    public readonly statusCode?: number,
+  ) {
     super(message);
     this.name = 'EmbeddingServiceError';
   }
@@ -254,9 +277,15 @@ export function spacesCompatible(a: EmbeddingSpace, b: EmbeddingSpace): boolean 
 
 /**
  * Refuse to write a vector into the searchable index when it does not belong
- * to the active space, or when the active space itself cannot serve the
- * vector(1536) index. Never pads/truncates — raises SPACE_MISMATCH so the
- * caller can use a controlled re-embedding migration or an isolated index.
+ * to the active space, or when its dimension has no column/index in the
+ * database. Never pads/truncates — raises SPACE_MISMATCH so the caller can
+ * use a controlled re-embedding migration or an isolated index.
+ *
+ * Both supported index dimensions are accepted: 1536 (the original
+ * `embedding` column) and 768 (the `embedding_768` column added by
+ * migration 0018). What is refused is any MIX (provider/model/dimension
+ * that differs from the active space) or any UNSUPPORTED dimension (e.g.
+ * 512) that has nowhere to be stored.
  */
 export function assertStorableInIndex(result: EmbeddingResult, active: EmbeddingSpace = getActiveSpace()): void {
   const produced: EmbeddingSpace = { provider: result.provider, model: result.model, dimension: result.dimension };
@@ -269,14 +298,84 @@ export function assertStorableInIndex(result: EmbeddingResult, active: Embedding
       'SPACE_MISMATCH',
     );
   }
-  if (produced.dimension !== EMBEDDING_DIMENSION) {
+  if (!SUPPORTED_INDEX_DIMENSIONS.has(produced.dimension)) {
     throw new EmbeddingServiceError(
-      `Active embedding dimension ${produced.dimension} does not match the searchable index ` +
-        `dimension ${EMBEDDING_DIMENSION}. Evaluate alternative models in an isolated index — ` +
-        `vectors are never padded or truncated.`,
+      `Embedding dimension ${produced.dimension} has no searchable index. Supported dimensions are ` +
+        `${EMBEDDING_DIMENSION} and ${EMBEDDING_DIMENSION_768}. Evaluate alternative models in an isolated ` +
+        `index — vectors are never padded or truncated.`,
       'SPACE_MISMATCH',
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Dimension routing (columns and RPCs are dimension-scoped after 0018)
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolve which dimension-scoped index (column + RPC) a query vector belongs
+ * to, validating its length BEFORE it reaches pgvector.
+ *
+ * Routing is driven by the vector's actual length:
+ *   - 768  → the `embedding_768` column / the `*_768` RPC
+ *   - 1536 → the original `embedding` column / the non-suffixed RPC
+ *   - any OTHER length (legacy or empty query embeddings such as `[]` or
+ *     `[0.1]`, used by callers that only want lexical results) falls back to
+ *     the ACTIVE space dimension so existing callers keep working unchanged.
+ *
+ * A vector whose length IS a supported dimension but differs from the active
+ * space is a cross-space query: it is refused with a typed SPACE_MISMATCH
+ * (never silently padded or truncated). That error carries statusCode 400
+ * because such a vector can only arrive as client-supplied input.
+ */
+export function resolveIndexDimension(
+  vectorLength: number,
+  active: EmbeddingSpace = getActiveSpace(),
+): number {
+  if (vectorLength === EMBEDDING_DIMENSION || vectorLength === EMBEDDING_DIMENSION_768) {
+    if (active.dimension > 0 && vectorLength !== active.dimension) {
+      throw new EmbeddingServiceError(
+        `Embedding space mismatch: the query vector has ${vectorLength} dimensions but the active ` +
+          `index space is ${active.provider}/${active.model}/${active.dimension}. Querying across vector ` +
+          `spaces requires a controlled re-embedding migration — vectors are never padded or truncated.`,
+        'SPACE_MISMATCH',
+        400,
+      );
+    }
+    return vectorLength;
+  }
+  // Legacy / empty / unknown-length vectors: defer to the active space so a
+  // caller passing `[]` (lexical-only search) still gets results.
+  return active.dimension > 0 ? active.dimension : EMBEDDING_DIMENSION;
+}
+
+/** Name of the retrieval RPC for a resolved index dimension. */
+export function memoryMatchRpc(dimension: number): string {
+  return dimension === EMBEDDING_DIMENSION_768 ? 'match_memories_768' : 'match_memories';
+}
+
+/** Name of the document-chunk retrieval RPC for a resolved index dimension. */
+export function documentMatchRpc(dimension: number): string {
+  return dimension === EMBEDDING_DIMENSION_768 ? 'match_document_chunks_768' : 'match_document_chunks';
+}
+
+/**
+ * Route a validated embedding vector to its dimension-scoped columns.
+ *
+ * MUST be called after `assertStorableInIndex`, which guarantees the vector
+ * belongs to a supported index dimension (768 or 1536). Exactly one of the
+ * two columns is populated and the other stays NULL — enforced in the
+ * database by the `*_one_embedding_column` CHECK from migration 0018.
+ */
+export function embeddingColumnsFor(vector: number[]): {
+  embedding: number[] | null;
+  embedding_768: number[] | null;
+  embedding_dimensions: number;
+} {
+  if (vector.length === EMBEDDING_DIMENSION_768) {
+    return { embedding: null, embedding_768: vector, embedding_dimensions: EMBEDDING_DIMENSION_768 };
+  }
+  return { embedding: vector, embedding_768: null, embedding_dimensions: vector.length };
 }
 
 // ---------------------------------------------------------------------------

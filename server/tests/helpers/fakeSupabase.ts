@@ -95,6 +95,10 @@ export interface FakeMemory {
   content: string;
   content_summary: string | null;
   category: string;
+  /** 1536-dim vector; NULL for rows stored in the 768 space. */
+  embedding?: number[] | null;
+  /** 768-dim vector; NULL for rows stored in the 1536 space. */
+  embedding_768?: number[] | null;
   embedding_provider: string;
   embedding_model_version: string;
   embedding_dimensions: number;
@@ -173,6 +177,8 @@ export interface FakeDocumentChunk {
   chunk_index: number;
   content: string;
   embedding: number[] | null;
+  /** 768-dim vector; NULL for rows stored in the 1536 space. */
+  embedding_768?: number[] | null;
   embedding_provider: string;
   embedding_model_version: string;
   embedding_dimensions: number;
@@ -504,6 +510,7 @@ export function resetFakeSupabase(): void {
   state.failures = [];
   state.concurrentInserts = [];
   forcedMatchSimilarity = null;
+  rpcCallLog.length = 0;
 }
 
 /**
@@ -985,6 +992,17 @@ class FakeQuery implements PromiseLike<FakeResult> {
 // ---------------------------------------------------------------------------
 
 /**
+ * Test hook: every RPC function name invoked through `fakeRpc`, in order.
+ * Proves dimension-scoped routing — a 768 query must land on the `*_768`
+ * function and a 1536 query on the non-suffixed one. Cleared by
+ * `resetFakeSupabase()`.
+ */
+const rpcCallLog: string[] = [];
+export function rpcCalls(): string[] {
+  return [...rpcCallLog];
+}
+
+/**
  * SQL-function emulation for the scheduler (Milestone 2).
  *
  * Mirrors `claim_due_reminders()` / `recover_stale_reminders()` from
@@ -998,6 +1016,7 @@ function fakeRpc(
   fn: string,
   args: Record<string, unknown>,
 ): { data: unknown; error: { message: string; code?: string } | null } {
+  rpcCallLog.push(fn);
   // Optional RPC outage injection: injectDatabaseFailure(fn, 'rpc') or
   // injectDatabaseFailure('rpc', fn).
   const rpcFailureIndex = state.failures.findIndex(
@@ -1071,14 +1090,16 @@ function fakeRpc(
   }
 
   /**
-   * `match_memories(query_embedding, p_user_id, match_threshold, match_count)`
-   * — Milestone 4 vector retrieval. The fake has no real pgvector, so
+   * `match_memories(...)` and its 768-dim twin `match_memories_768(...)`
+   * (migration 0018) — vector retrieval. The fake has no real pgvector, so
    * similarity is approximated by token overlap against stored content
    * (good enough to exercise ownership/status filtering, thresholding and
-   * bounded results — the exact cosine math lives in the SQL function and
-   * is verified against a live DB with the extension installed).
+   * bounded results — the exact cosine math, including the
+   * `embedding_768 IS NOT NULL` space isolation, lives in the SQL functions
+   * and is verified against a live DB with the extension installed). Both
+   * names share this body; WHICH one is called is what proves the routing.
    */
-  if (fn === 'match_memories') {
+  if (fn === 'match_memories' || fn === 'match_memories_768') {
     const userId = String(args.p_user_id ?? '');
     const threshold = Number(args.match_threshold ?? 0.65);
     const count = Math.min(Number(args.match_count ?? 8), 50);
@@ -1189,12 +1210,13 @@ function fakeRpc(
   }
 
   /**
-   * `match_document_chunks(query_embedding, p_user_id, match_threshold,
-   * match_count, p_document_ids)` — Milestone 5 vector retrieval.
+   * `match_document_chunks(...)` and its 768-dim twin
+   * `match_document_chunks_768(...)` (migration 0018) — vector retrieval.
    * Token-overlap approximation (no pgvector in the fake) plus a forced
-   * similarity hook; ownership + status filtering are real here.
+   * similarity hook; ownership + status filtering are real here. Both names
+   * share this body; WHICH one is called is what proves the routing.
    */
-  if (fn === 'match_document_chunks') {
+  if (fn === 'match_document_chunks' || fn === 'match_document_chunks_768') {
     const userId = String(args.p_user_id ?? '');
     const threshold = Number(args.match_threshold ?? 0.5);
     const count = Math.min(Math.max(Number(args.match_count ?? 8), 1), 50);

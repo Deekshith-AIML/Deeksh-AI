@@ -4,14 +4,17 @@
  * Embedding generation and persistence for document chunks (Milestone 5).
  *
  * Uses the existing embedding service (`embed()` with `role: 'document'`)
- * and the 1536-dim Gemini Embedding 2 space. Never mixes with Ollama 768-dim.
+ * and the ACTIVE embedding space — 1536-dim Gemini Embedding 2 or 768-dim
+ * Ollama embeddinggemma (migration 0018). Every chunk's vector is written to
+ * the matching column (`embedding` or `embedding_768`); the two spaces are
+ * never mixed inside a single row.
  *
  * Every chunk is embedded with the active provider/model/dimension metadata.
  * On failure, the chunk's embedding stays NULL and the job is retried.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { embed, getActiveSpace, assertStorableInIndex } from '../embedding.service.js';
+import { embed, getActiveSpace, assertStorableInIndex, embeddingColumnsFor } from '../embedding.service.js';
 import type { DocumentsConfig } from '../../config/documents.config.js';
 import type { ChunkProvenance } from './chunking.js';
 
@@ -22,6 +25,8 @@ export interface PersistedChunk {
   chunk_index: number;
   content: string;
   embedding: number[] | null;
+  /** 768-dim vector (Ollama space); NULL for 1536-dim rows. */
+  embedding_768?: number[] | null;
   embedding_provider: string;
   embedding_model_version: string;
   embedding_dimensions: number;
@@ -104,10 +109,12 @@ export async function embedAndPersistChunks(
     user_id: userId,
     chunk_index: chunk.chunkIndex,
     content: chunk.content,
-    embedding: embeddings[idx],
+    // Dimension-scoped columns (migration 0018): exactly one of
+    // `embedding` (1536) / `embedding_768` (768) is populated and the other
+    // stays NULL; `embedding_dimensions` records which space this row is in.
+    ...embeddingColumnsFor(embeddings[idx]!),
     embedding_provider: activeSpace.provider,
     embedding_model_version: activeSpace.model,
-    embedding_dimensions: embeddings[idx]!.length,
     page_start: chunk.pageStart,
     page_end: chunk.pageEnd,
     heading: chunk.heading,

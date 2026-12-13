@@ -18,6 +18,7 @@
     "smoke:embeddings": "tsx scripts/embedding-smoke.ts",
     "smoke:embeddings:gemini": "tsx scripts/embedding-smoke.ts --provider=gemini",
     "smoke:embeddings:ollama": "tsx scripts/embedding-smoke.ts --provider=ollama",
+    "reembed": "tsx scripts/reembed-documents.ts",
     "eval:documents": "tsx scripts/evaluate-document-rag.ts",
     "eval:documents:self-check": "tsx scripts/evaluate-document-rag.ts --self-check"
   },

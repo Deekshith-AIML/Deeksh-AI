@@ -175,12 +175,36 @@ describe('embedding-space compatibility', () => {
     ).not.toThrow();
   });
 
-  it('assertStorableInIndex refuses a 768-dim Ollama vector for the 1536 index (no padding/truncation)', () => {
+  it('assertStorableInIndex refuses a 768-dim Ollama vector against a 1536 active space (no padding/truncation)', () => {
     let thrown: unknown;
     try {
       assertStorableInIndex(
         { vector: vector(768), provider: 'ollama', model: 'embeddinggemma', dimension: 768 },
+        gemini, // active index space is the 1536 Gemini column
+      );
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(EmbeddingServiceError);
+    expect((thrown as EmbeddingServiceError).code).toBe('SPACE_MISMATCH');
+    expect((thrown as EmbeddingServiceError).message).toMatch(/never padded or truncated/i);
+  });
+
+  it('assertStorableInIndex accepts a 768-dim Ollama vector for the 768 index (migration 0018)', () => {
+    expect(() =>
+      assertStorableInIndex(
+        { vector: vector(768), provider: 'ollama', model: 'embeddinggemma', dimension: 768 },
         { provider: 'ollama', model: 'embeddinggemma', dimension: 768 },
+      ),
+    ).not.toThrow();
+  });
+
+  it('assertStorableInIndex refuses an unsupported dimension (512) even for a self-consistent space', () => {
+    let thrown: unknown;
+    try {
+      assertStorableInIndex(
+        { vector: vector(512), provider: 'ollama', model: 'embeddinggemma', dimension: 512 },
+        { provider: 'ollama', model: 'embeddinggemma', dimension: 512 },
       );
     } catch (err) {
       thrown = err;

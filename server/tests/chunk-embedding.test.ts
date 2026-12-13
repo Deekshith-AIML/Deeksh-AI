@@ -12,6 +12,12 @@ vi.mock('../src/services/embedding.service.js', () => ({
   },
   getActiveSpace: () => ({ provider: 'gemini', model: 'gemini-embedding-2', dimension: 1536 }),
   assertStorableInIndex: () => {},
+  // Mirrors the real column routing (migration 0018): exactly one of the two
+  // vector columns is populated, the other stays NULL.
+  embeddingColumnsFor: (vector: number[]) =>
+    vector.length === 768
+      ? { embedding: null, embedding_768: vector, embedding_dimensions: 768 }
+      : { embedding: vector, embedding_768: null, embedding_dimensions: vector.length },
 }));
 
 const config = getDocumentsConfig();
