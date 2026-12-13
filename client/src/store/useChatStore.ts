@@ -39,6 +39,12 @@ interface ChatState {
   /** True while waiting for the assistant reply. */
   isLoading: boolean;
   /**
+   * Active conversation thread id (persistent chat context). Hydrated
+   * from localStorage on load and sent with every chat turn so a page
+   * reload continues the same server-side thread.
+   */
+  threadId: string | null;
+  /**
    * Progressive execution stage shown while a chat turn is in flight:
    *   analyzing  — request sent, waiting for the model to start
    *   tools      — model is (likely) running tools / composing the reply
@@ -62,6 +68,14 @@ interface ChatState {
 
   /** Send a user message, run the AI tool-calling loop, refresh tasks. */
   sendMessage: (content: string) => Promise<void>;
+  /**
+   * Hydrate the visible conversation from GET /api/chat/history for the
+   * active thread (page-reload restore). No-op when messages already
+   * exist or a turn is in flight.
+   */
+  hydrateHistory: () => Promise<void>;
+  /** Start a fresh thread ("New Chat"): POST /chat/threads + clear window. */
+  startNewThread: () => Promise<void>;
   /** Dismiss the media player bar. */
   clearMedia: () => void;
   /** Dismiss the "Opened …" pill. */
@@ -84,6 +98,28 @@ function localId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+const THREAD_STORAGE_KEY = 'activeThreadId';
+
+function readStoredThreadId(): string | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const value = window.localStorage.getItem(THREAD_STORAGE_KEY);
+    return value && value.trim() ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistThreadId(threadId: string | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (threadId) window.localStorage.setItem(THREAD_STORAGE_KEY, threadId);
+    else window.localStorage.removeItem(THREAD_STORAGE_KEY);
+  } catch {
+    // Storage unavailable (private mode etc.) — thread still works in-memory.
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Store implementation
 // ---------------------------------------------------------------------------
@@ -94,6 +130,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   chatStage: null,
   activeMedia: null,
   openedUrl: null,
+  threadId: readStoredThreadId(),
   error: null,
 
   sendMessage: async (content: string) => {
@@ -140,12 +177,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
         message: trimmed,
         document_ids: selectedDocIds.length > 0 ? selectedDocIds : undefined,
         use_documents: selectedDocIds.length > 0 ? true : undefined,
+        threadId: get().threadId ?? undefined,
       });
 
       // 3. Reply received → finalizing stage while we swap the bubble and
       //    refresh the board/reminders, then back to idle.
       clearTimeout(stageTimer);
       set({ chatStage: 'finalizing' });
+      // Adopt the server-resolved thread (first turn / stale id recovery)
+      // and persist it for reloads.
+      if (data.threadId) {
+        persistThreadId(data.threadId);
+        set({ threadId: data.threadId });
+      }
       set((state) => ({
         messages: state.messages.map((m) =>
           m.id === loadingMessage.id
@@ -207,6 +251,61 @@ export const useChatStore = create<ChatState>((set, get) => ({
         chatStage: null,
         error: err instanceof Error ? err.message : 'Failed to send message',
       }));
+    }
+  },
+
+  hydrateHistory: async () => {
+    // Only hydrate a fresh window: never clobber optimistic/live turns.
+    if (get().messages.length > 0 || get().isLoading) return;
+
+    const threadId = get().threadId;
+    try {
+      const { data } = await api.get<{
+        thread: { id: string };
+        messages: Array<{
+          id: string;
+          role: 'user' | 'assistant';
+          content: string;
+          created_at?: string;
+          client_actions?: ChatMessage['client_actions'];
+          sources?: ChatMessage['sources'];
+        }>;
+      }>(`/chat/history${threadId ? `?threadId=${encodeURIComponent(threadId)}` : ''}`);
+
+      if (!data?.thread?.id || !Array.isArray(data.messages)) return;
+
+      persistThreadId(data.thread.id);
+      set({
+        threadId: data.thread.id,
+        messages: data.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          created_at: m.created_at,
+          sources: m.sources ?? undefined,
+          client_actions: m.client_actions ?? undefined,
+        })),
+      });
+    } catch {
+      // Best-effort UX: a failed hydration leaves the (empty) composer usable.
+    }
+  },
+
+  startNewThread: async () => {
+    try {
+      const { data } = await api.post<{ threadId: string }>('/chat/threads', {});
+      if (data?.threadId) {
+        persistThreadId(data.threadId);
+        set({
+          threadId: data.threadId,
+          messages: [],
+          chatStage: null,
+          error: null,
+        });
+        return;
+      }
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to start a new chat' });
     }
   },
 

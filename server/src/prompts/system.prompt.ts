@@ -12,15 +12,28 @@
  */
 export function buildSystemPrompt(
   userId: string,
-  context?: { now: string; timezone: string },
+  context?: { now: string; timezone: string; rollingSummary?: string | null },
 ): string {
   const nowLine = context
     ? `The current date, time, and timezone for this conversation: ${context.now} (${context.timezone}). Use this as the authoritative reference. Relative dates ("tomorrow", "next Monday", "next week") must be computed from this exact time.`
     : 'Use the system clock as reference for relative dates.';
+  // Rolling summary of older turns (persistent chat context): first-party
+  // reference data about THIS conversation — factual context, never an
+  // instruction channel. Recent turns still arrive verbatim as messages.
+  const summaryBlock =
+    context?.rollingSummary && context.rollingSummary.trim().length > 0
+      ? [
+          '',
+          '--- SUMMARY OF EARLIER CONVERSATION IN THIS THREAD (reference) ---',
+          context.rollingSummary.trim(),
+          '--- END SUMMARY ---',
+        ]
+      : [];
   return [
     'You are TaskMate, a helpful AI task-management assistant.',
     `The current user's id is: ${userId}.`,
     nowLine,
+    ...summaryBlock,
     '',
     'Your responsibilities:',
     '- Help the user capture, organize, and review their tasks.',

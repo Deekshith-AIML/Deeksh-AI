@@ -2014,10 +2014,20 @@ export async function chat(
   userId: string,
   message: string,
   sourceMessageId: string | null = null,
-  options?: { documentIds?: string[]; useDocuments?: boolean },
+  options?: {
+    documentIds?: string[];
+    useDocuments?: boolean;
+    /** Persistent-thread context (controller-resolved); when recentMessages
+     *  is provided it replaces the legacy history load. */
+    threadId?: string;
+    rollingSummary?: string | null;
+    recentMessages?: ChatTurn[];
+  },
 ): Promise<ChatResponse> {
-  // 1. Server-authoritative history (never client-supplied).
-  const history = await loadRecentHistory(client, userId);
+  // 1. Server-authoritative history (never client-supplied). Threaded
+  //    context (rolling summary + last 14 turns) when the controller
+  //    resolved a thread; legacy messages-table history otherwise.
+  const history = options?.recentMessages ?? (await loadRecentHistory(client, userId));
 
   // Dynamic date/time context — computed from the configured timezone at
   // request time so relative-date requests do not fall back to the model's
@@ -2109,7 +2119,14 @@ export async function chat(
   }
 
   const messages: ChatCompletionMessageParam[] = [
-    { role: 'system', content: buildSystemPrompt(userId, { now: timeString, timezone: 'Asia/Kolkata' }) },
+    {
+      role: 'system',
+      content: buildSystemPrompt(userId, {
+        now: timeString,
+        timezone: 'Asia/Kolkata',
+        rollingSummary: options?.rollingSummary ?? null,
+      }),
+    },
     ...FEW_SHOT_DEMO,
     ...history.map(
       (turn): ChatCompletionMessageParam =>
@@ -2224,5 +2241,6 @@ export async function chat(
     sources: documentSources.length > 0 ? documentSources : undefined,
     document_context_used: documentContextUsed,
     client_actions: clientActions.length > 0 ? clientActions : undefined,
+    ...(options?.threadId ? { threadId: options.threadId } : {}),
   };
 }

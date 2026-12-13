@@ -1,14 +1,22 @@
 /**
  * controllers/chat.controller.ts
  * ------------------------------
- * Handles POST /api/chat — the conversational entry point that drives
- * the OpenAI tool-calling loop and persists chat history.
+ * Handles POST /api/chat (conversational entry point: slash-command fast
+ * path OR the OpenAI tool-calling loop), GET /api/chat/history (reload
+ * hydration), and POST /api/chat/threads ("New Chat").
+ *
+ * PERSISTENT CONTEXT: every turn (LLM and fast-path alike) is persisted
+ * to `chat_threads`/`chat_messages` via context.service, and the model
+ * receives the thread's rolling summary + last 14 turns. The legacy
+ * `messages` table writes remain for memory-extraction provenance.
+ * Thread resolution is best-effort: if the context store is unavailable,
+ * chat degrades to the legacy history path instead of failing.
  *
  * SECURITY:
  * - The user id comes from `getAuth(req)` (verified bearer token), never
  *   from the request body (the body schema has no `user_id` field).
- * - Conversation history is loaded server-side by ai.service, scoped to the
- *   authenticated user; clients can no longer inject context turns.
+ * - A client-supplied `threadId` is only honored when it belongs to the
+ *   verified user (context.service scopes every query by user_id + RLS).
  * - The same user-scoped Supabase client flows into the AI service, so any
  *   `create_task` tool call runs under the authenticated identity + RLS.
  */
@@ -17,6 +25,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { chatRequestSchema } from '../../../shared/schemas.js';
 import * as aiService from '../services/ai.service.js';
 import * as MemoryService from '../services/memory.service.js';
+import * as contextService from '../services/context.service.js';
 import {
   parseSlashCommand,
   executeSlashCommand,
@@ -37,31 +46,83 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
       res.status(400).json({ error: 'Invalid chat payload', details: parsed.error.flatten() });
       return;
     }
+    const userMessage = parsed.data.message;
 
-    // 3. Persist the user's message (best-effort; failures are logged).
-    const messageId = await aiService.saveMessage(db, userId, 'user', parsed.data.message);
+    // 3. Persist the user's message to the legacy store (best-effort;
+    //    its id is the provenance anchor for memory extraction/tools).
+    const messageId = await aiService.saveMessage(db, userId, 'user', userMessage);
 
-    // 4a. Slash-command fast path: /todo and /done execute instantly via
-    //     the task service (no LLM round-trip — works even when the AI
-    //     provider is slow/down). The response flows through the same
-    //     steps below (assistant reply saved, board refreshed client-side
-    //     via `tasks_changed` + the always-on post-turn task refetch).
-    const slash: SlashCommand | null = parseSlashCommand(parsed.data.message);
+    // 4. Resolve the conversation thread + rolling context (best-effort:
+    //    context-store failures degrade to the legacy history path).
+    let thread: contextService.ChatThread | null = null;
+    let conversationContext: contextService.ConversationContext | null = null;
+    try {
+      thread = await contextService.getOrCreateActiveThread(db, userId, parsed.data.threadId ?? null);
+      conversationContext = await contextService.buildConversationContext(db, userId, thread.id);
+    } catch (err) {
+      console.error(
+        '[chat] thread context unavailable, falling back to legacy history:',
+        err instanceof Error ? err.message : err,
+      );
+      thread = null;
+      conversationContext = null;
+    }
 
-    // 4b. Otherwise run the OpenAI chat + tool-calling loop. History is
-    //     loaded inside the service, scoped to `userId`. Upstream failures
-    //     surface as AiServiceError with a client-safe message.
-    const response: ChatResponse = slash
+    // 5a. Slash-command fast path: /todo, /done, /search, /play, /open,
+    //     /email (and NL play/open intents) execute instantly without an
+    //     LLM round-trip.
+    const slash: SlashCommand | null = parseSlashCommand(userMessage);
+
+    // 5b. Otherwise run the OpenAI chat + tool-calling loop, injecting
+    //     the thread's rolling summary (system context) + recent turns.
+    const baseResponse: ChatResponse = slash
       ? await executeSlashCommand(db, userId, slash)
-      : await aiService.chat(db, userId, parsed.data.message, messageId ?? null, {
+      : await aiService.chat(db, userId, userMessage, messageId ?? null, {
           documentIds: parsed.data.document_ids,
           useDocuments: parsed.data.use_documents,
+          ...(thread && conversationContext
+            ? {
+                threadId: thread.id,
+                rollingSummary: conversationContext.rollingSummary,
+                // Empty thread (first turn, e.g. right after this rollout):
+                // omit recentMessages so chat() falls back to the legacy
+                // messages-table history instead of an empty transcript.
+                ...(conversationContext.recentMessages.length > 0
+                  ? { recentMessages: conversationContext.recentMessages }
+                  : {}),
+              }
+            : {}),
         });
 
-    // 5. Persist the assistant's reply (best-effort).
-    const assistantId = await aiService.saveMessage(db, userId, 'assistant', response.reply);
+    const response: ChatResponse = thread
+      ? { ...baseResponse, threadId: thread.id }
+      : baseResponse;
 
-    // 6. Consent-gated durable extraction (Milestone 4.1 — Task C):
+    // 6. Persist the assistant's reply (legacy store, best-effort).
+    const assistantId = await aiService.saveMessage(db, userId, 'assistant', response.reply);
+    void assistantId;
+
+    // 7. Persist the full turn to the thread store (incl. fast-path
+    //    turns, so the model knows what actions were just executed) and
+    //    kick off background rolling summarization when due. Never
+    //    blocks or breaks the response.
+    if (thread) {
+      try {
+        await contextService.appendTurn(db, thread.id, userId, userMessage, {
+          content: response.reply,
+          clientActions: response.client_actions ?? null,
+          sources: response.sources ?? null,
+        });
+        contextService.maybeSummarizeThread(db, userId, thread.id);
+      } catch (err) {
+        console.error(
+          '[chat] failed to persist thread turn (non-fatal):',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    // 8. Consent-gated durable extraction (Milestone 4.1 — Task C):
     //    enqueues ONLY when automatic_memory_extraction is ON; never blocks
     //    the response, never runs when consent is off (default).
     if (messageId) {
@@ -69,6 +130,66 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     }
 
     res.status(200).json(response);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /api/chat/history?threadId=…
+ * Returns the resolved thread + its full transcript (oldest → newest,
+ * including client_actions/sources) for reload hydration.
+ */
+export async function getChatHistoryHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { userId } = getAuth(req);
+    const db = getDb(req);
+    const threadIdParam =
+      typeof req.query.threadId === 'string' && req.query.threadId.length > 0
+        ? req.query.threadId
+        : null;
+
+    const thread = await contextService.getOrCreateActiveThread(db, userId, threadIdParam);
+    const messages = await contextService.listThreadMessages(db, userId, thread.id);
+
+    res.status(200).json({
+      thread: {
+        id: thread.id,
+        title: thread.title,
+        created_at: thread.created_at,
+        updated_at: thread.updated_at,
+      },
+      messages,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** POST /api/chat/threads — start a fresh conversation ("New Chat"). */
+export async function createThreadHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { userId } = getAuth(req);
+    const db = getDb(req);
+    const thread = await contextService.createThread(db, userId);
+
+    res.status(201).json({
+      threadId: thread.id,
+      thread: {
+        id: thread.id,
+        title: thread.title,
+        created_at: thread.created_at,
+        updated_at: thread.updated_at,
+      },
+    });
   } catch (err) {
     next(err);
   }

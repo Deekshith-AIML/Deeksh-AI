@@ -282,6 +282,8 @@ export interface ChatResponse {
   tasks_changed?: boolean;
   /** Client-side actions (e.g. PLAY_MEDIA → mini-player). */
   client_actions?: ClientAction[];
+  /** Conversation thread this turn belongs to (persistent chat context). */
+  threadId?: string;
 }
 
 /**

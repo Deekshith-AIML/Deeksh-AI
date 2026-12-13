@@ -288,6 +288,27 @@ interface FakeUserMeta {
   avatarUrl: string | null;
 }
 
+export interface FakeChatThread {
+  id: string;
+  user_id: string;
+  title: string | null;
+  rolling_summary: string | null;
+  summarized_through_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FakeChatMessage {
+  id: string;
+  thread_id: string;
+  user_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  client_actions: unknown;
+  sources: unknown;
+  created_at: string;
+}
+
 interface FakeState {
   /** token → userId for tokens considered VALID by auth.getUser. */
   validTokens: Map<string, string>;
@@ -314,6 +335,8 @@ interface FakeState {
   agentRunSteps: FakeAgentRunStep[];
   agentApprovals: FakeAgentApproval[];
   agentAuditEvents: FakeAgentAuditEvent[];
+  chatThreads: FakeChatThread[];
+  chatMessages: FakeChatMessage[];
   /** Monotonic counter for deterministic created_at ordering. */
   seq: number;
   /** Injected DB failures consumed on the next matching operation. */
@@ -348,6 +371,8 @@ const state: FakeState = {
   agentRunSteps: [],
   agentApprovals: [],
   agentAuditEvents: [],
+  chatThreads: [],
+  chatMessages: [],
   seq: 0,
   failures: [],
   concurrentInserts: [],
@@ -504,6 +529,8 @@ export function resetFakeSupabase(): void {
   state.agentRunSteps = [];
   state.agentApprovals = [];
   state.agentAuditEvents = [];
+  state.chatThreads = [];
+  state.chatMessages = [];
   storageObjects.clear();
   storageFailures.length = 0;
   state.seq = 0;
@@ -570,6 +597,12 @@ export const fakeDb = {
   get agent_audit_events() {
     return state.agentAuditEvents;
   },
+  get chat_threads() {
+    return state.chatThreads;
+  },
+  get chat_messages() {
+    return state.chatMessages;
+  },
 };
 
 /** Return the backing array for a supported table (structurally typed). */
@@ -605,6 +638,8 @@ function rowsFor(table: string): Array<Record<string, unknown>> {
   if (table === 'agent_audit_events') {
     return state.agentAuditEvents as unknown as Array<Record<string, unknown>>;
   }
+  if (table === 'chat_threads') return state.chatThreads as unknown as Array<Record<string, unknown>>;
+  if (table === 'chat_messages') return state.chatMessages as unknown as Array<Record<string, unknown>>;
   throw new Error(`fakeSupabase: unexpected table "${table}"`);
 }
 

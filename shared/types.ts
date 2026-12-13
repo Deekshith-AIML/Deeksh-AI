@@ -305,6 +305,8 @@ export interface ChatResponse {
    * client executes these locally — currently the YouTube mini-player.
    */
   client_actions?: ClientAction[];
+  /** Conversation thread this turn belongs to (persistent chat context). */
+  threadId?: string;
 }
 
 /**

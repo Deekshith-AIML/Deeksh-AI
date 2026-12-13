@@ -206,6 +206,11 @@ export const chatRequestSchema = z.object({
     .optional(),
   /** Force document retrieval when the message has no obvious cue. */
   use_documents: z.boolean().optional(),
+  /**
+   * Conversation thread to continue (persistent chat context). When
+   * omitted the server resolves the user's most recent thread.
+   */
+  threadId: z.string().uuid('threadId must be a uuid').optional(),
 });
 
 // ---------------------------------------------------------------------------

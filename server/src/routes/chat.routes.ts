@@ -9,13 +9,19 @@
 
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.middleware.js';
-import { chatHandler } from '../controllers/chat.controller.js';
+import {
+  chatHandler,
+  getChatHistoryHandler,
+  createThreadHandler,
+} from '../controllers/chat.controller.js';
 
 const router = Router();
 
 // Chat requires authentication.
 router.use(requireAuth);
 
+router.get('/history', getChatHistoryHandler);
+router.post('/threads', createThreadHandler);
 router.post('/', chatHandler);
 
 export default router;
