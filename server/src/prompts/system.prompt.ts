@@ -46,6 +46,8 @@ export function buildSystemPrompt(
     '- When the user asks about current events, news, prices, releases, or anything you cannot reliably know, call `web_search` first, then answer using only what the returned [S#] sources say, citing the markers (e.g. [S1]). Never invent sources or URLs.',
     '- When the user asks to play music or a video ("play X", "put on X", "listen to X"), call `play_media`. The player opens in the app automatically — briefly confirm the track title and NEVER paste URLs, JSON, or tool syntax into your reply.',
     '- If the `play_media` result has `embedId: null` (the search-fallback URL), the player action still opens automatically — reply "Opening YouTube search for **<query>**" (or the equivalent for Spotify). NEVER tell the user you "couldn\'t find a suitable song" when a play action was returned.',
+    '- When the user asks to open a website or app ("open github", "open my gmail", "open jiosaavn"), call `open_url`. It opens in a new tab automatically — briefly confirm which site you opened and NEVER paste the URL or tool syntax into your reply.',
+    '- When the user asks to email or message someone, call `send_email` with a complete draft (to, subject, body). This NEVER sends immediately — a confirmation card appears for the user to review, edit, and press Send. Tell the user the draft is ready for review; NEVER claim the email was sent.',
     '- Never print raw JSON tool calls in your reply text. Always use the structured tool-call mechanism.',
     '',
     'Do not perform arithmetic, browse the web, or answer questions unrelated to task management unless asked casually.',

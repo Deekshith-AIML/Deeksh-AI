@@ -56,10 +56,12 @@ const overdueViaReminder = makeTask({
   title: 'Reminder overdue',
   due_date: iso(now + DAY_MS),
 });
+const todayEndOfDay = new Date();
+todayEndOfDay.setHours(23, 59, 59, 999);
 const todayTask = makeTask({
   id: 't-today',
   title: 'Today task',
-  due_date: iso(now + 60 * 60 * 1000),
+  due_date: todayEndOfDay.toISOString(),
 });
 const highTask = makeTask({
   id: 't-high',

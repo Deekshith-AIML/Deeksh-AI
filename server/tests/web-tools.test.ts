@@ -212,4 +212,73 @@ describe('web_search / play_media LLM tools (Pass 2)', () => {
     expect(out.reply).not.toContain('play_media(');
     expect(out.reply).not.toContain('query=');
   });
+
+  it('open_url: attaches an OPEN_URL action resolved server-side', async () => {
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          { name: 'open_url', args: JSON.stringify({ target: 'github' }) },
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('Opening GitHub for you.'));
+
+    const out = await chat(fakeCreateUserScopedClient(TOKEN), USER, 'open github');
+
+    expect(out.client_actions).toEqual([
+      { type: 'OPEN_URL', label: 'GitHub', url: 'https://github.com' },
+    ]);
+  });
+
+  it('send_email: drafts only (CONFIRM_EMAIL action, success tool result, no send claim)', async () => {
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          {
+            name: 'send_email',
+            args: JSON.stringify({
+              to: 'alex@example.com',
+              subject: 'Friday deadline',
+              body: 'Hi Alex, checking in on Friday.',
+            }),
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('Draft ready — review it above and press Send.'));
+
+    const out = await chat(
+      fakeCreateUserScopedClient(TOKEN),
+      USER,
+      'email alex@example.com about the Friday deadline',
+    );
+
+    expect(out.client_actions).toEqual([
+      {
+        type: 'CONFIRM_EMAIL',
+        to: 'alex@example.com',
+        subject: 'Friday deadline',
+        body: 'Hi Alex, checking in on Friday.',
+      },
+    ]);
+    const toolMsg = String(toolMessagesOf(1)[0]!.content);
+    expect(JSON.parse(toolMsg).draft).toBe(true);
+  });
+
+  it('send_email with an invalid recipient fails honestly (no action attached)', async () => {
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          {
+            name: 'send_email',
+            args: JSON.stringify({ to: 'not-an-email', subject: 'Hi', body: 'Hello' }),
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('That address looks invalid — could you check it?'));
+
+    const out = await chat(fakeCreateUserScopedClient(TOKEN), USER, 'email alex about friday');
+
+    expect(out.client_actions).toBeUndefined();
+    const toolMsg = String(toolMessagesOf(1)[0]!.content);
+    expect(JSON.parse(toolMsg).success).toBe(false);
+  });
 });

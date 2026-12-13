@@ -317,6 +317,32 @@ export const saveMemoryToolArgsSchema = z.object({
   evidence: z.string().trim().max(500).optional(),
 });
 
+/**
+ * Schema for the safe outbound-email flow (draft-first confirmation).
+ *
+ * Used by BOTH the `send_email` LLM tool (draft generation — never sends
+ * directly) and `POST /api/email/send` (dispatch after the user confirms
+ * in the UI). Recipient must be a syntactically valid address; subject and
+ * body are bounded.
+ */
+export const emailSendSchema = z.object({
+  to: z
+    .string()
+    .trim()
+    .min(3, 'Recipient email is required')
+    .max(320, 'Recipient email is too long')
+    .email('Recipient must be a valid email address'),
+  subject: z
+    .string()
+    .trim()
+    .min(1, 'Subject is required')
+    .max(200, 'Subject must be at most 200 characters'),
+  body: z
+    .string()
+    .min(1, 'Body is required')
+    .max(10000, 'Body must be at most 10000 characters'),
+});
+
 /** Schema for vector search requests. The embedding itself is optional. */
 export const memorySearchSchema = z.object({
   query_embedding: z.array(z.number()).max(4096).optional(),

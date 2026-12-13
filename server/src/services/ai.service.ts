@@ -41,7 +41,7 @@ import type {
 } from 'openai/resources/chat/completions';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildSystemPrompt } from '../prompts/system.prompt.js';
-import { createTaskToolArgsSchema, saveMemoryToolArgsSchema, MEMORY_CATEGORIES, updateTaskSchema } from '../../../shared/schemas.js';
+import { createTaskToolArgsSchema, saveMemoryToolArgsSchema, MEMORY_CATEGORIES, updateTaskSchema, emailSendSchema } from '../../../shared/schemas.js';
 import * as taskService from './task.service.js';
 import * as reminderService from './reminder.service.js';
 import * as dateService from './date.service.js';
@@ -53,6 +53,8 @@ import { getDocumentsConfig } from '../config/documents.config.js';
 import { validateCitations, buildSourceMap } from './documents/citation.service.js';
 import { searchWeb } from './search.service.js';
 import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
+import { resolveTargetUrl } from './url.service.js';
+import { validateEmailDraft } from './email.service.js';
 import type { ChatResponse, ClientAction, DocumentSource, MessageRole, Task } from '../../../shared/types.js';
 
 // ---------------------------------------------------------------------------
@@ -545,6 +547,67 @@ const playMediaTool: ChatCompletionTool = {
   },
 };
 
+/**
+ * Tool #6: universal website launcher.
+ *
+ * Resolves the target server-side (shortcut dictionary → URL/domain
+ * normalization → web search) and attaches an OPEN_URL client action so
+ * the app opens the site in a new tab. The model never fabricates URLs.
+ */
+const openUrlTool: ChatCompletionTool = {
+  type: 'function',
+  function: {
+    name: 'open_url',
+    description:
+      'Open a website or app for the user (e.g. "open github", "open my gmail", "open jiosaavn"). Resolves the destination server-side and opens it in a new tab automatically — just confirm briefly which site you opened.',
+    parameters: {
+      type: 'object',
+      properties: {
+        target: {
+          type: 'string',
+          description:
+            'Site name, shortcut, or URL to open (e.g. "github", "youtube", "vercel.com", "https://leetcode.com/problems").',
+        },
+      },
+      required: ['target'],
+    },
+  },
+};
+
+/**
+ * Tool #7: draft-first outbound email.
+ *
+ * NEVER sends directly: validates the draft and attaches a CONFIRM_EMAIL
+ * client action. The email is dispatched only after the user reviews the
+ * draft card in the UI and presses Send (POST /api/email/send).
+ */
+const sendEmailTool: ChatCompletionTool = {
+  type: 'function',
+  function: {
+    name: 'send_email',
+    description:
+      'Prepare an email draft for the user to review and send. Call this when the user asks to email/message someone. The draft appears in the app for the user to edit and confirm — you must NOT claim the email was sent; tell the user to review the draft and press Send.',
+    parameters: {
+      type: 'object',
+      properties: {
+        to: {
+          type: 'string',
+          description: 'Recipient email address (must be a valid email format).',
+        },
+        subject: {
+          type: 'string',
+          description: 'Email subject line (if the user did not specify one, write a sensible short subject).',
+        },
+        body: {
+          type: 'string',
+          description: 'Plain-text email body.',
+        },
+      },
+      required: ['to', 'subject', 'body'],
+    },
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Tool execution
 // ---------------------------------------------------------------------------
@@ -938,6 +1001,82 @@ async function executePlayMedia(rawArgs: string): Promise<ToolDispatchOutcome> {
   };
 }
 
+/**
+ * Execute an `open_url` tool call: resolve server-side and attach the
+ * OPEN_URL action (client opens the tab + shows the confirmation pill).
+ */
+async function executeOpenUrl(rawArgs: string): Promise<ToolDispatchOutcome> {
+  let json: unknown;
+  try {
+    json = JSON.parse(rawArgs);
+  } catch {
+    return { content: JSON.stringify({ success: false, error: 'Invalid JSON arguments provided to open_url.' }) };
+  }
+
+  const target = (json as { target?: unknown } | null)?.target;
+  if (typeof target !== 'string' || !target.trim()) {
+    return { content: JSON.stringify({ success: false, error: 'open_url requires a non-empty "target" string.' }) };
+  }
+
+  const resolved = await resolveTargetUrl(target.trim());
+  return {
+    content: JSON.stringify({
+      success: true,
+      label: resolved.label,
+      url: resolved.url,
+      message: `Opening ${resolved.label} for the user in a new tab. Confirm briefly in one short sentence.`,
+    }),
+    clientAction: { type: 'OPEN_URL', label: resolved.label, url: resolved.url },
+  };
+}
+
+/**
+ * Execute a `send_email` tool call — DRAFT ONLY. Validates the draft and
+ * attaches a CONFIRM_EMAIL action; nothing is dispatched here. The email
+ * sends only when the user confirms in the UI (POST /api/email/send).
+ */
+async function executeSendEmailDraft(rawArgs: string): Promise<ToolDispatchOutcome> {
+  let json: unknown;
+  try {
+    json = JSON.parse(rawArgs);
+  } catch {
+    return { content: JSON.stringify({ success: false, error: 'Invalid JSON arguments provided to send_email.' }) };
+  }
+
+  const parsed = emailSendSchema.safeParse(json);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
+      .join('; ');
+    return {
+      content: JSON.stringify({
+        success: false,
+        error: `Invalid email draft: ${issues}. Ask the user for the missing/incorrect fields.`,
+      }),
+    };
+  }
+
+  const validation = validateEmailDraft(parsed.data);
+  if (!validation.ok) {
+    return { content: JSON.stringify({ success: false, error: validation.error }) };
+  }
+
+  return {
+    content: JSON.stringify({
+      success: true,
+      draft: true,
+      message:
+        'A draft confirmation card is now shown to the user. Tell them to review the draft and press Send to actually send it — do NOT claim it was sent.',
+    }),
+    clientAction: {
+      type: 'CONFIRM_EMAIL',
+      to: parsed.data.to,
+      subject: parsed.data.subject,
+      body: parsed.data.body,
+    },
+  };
+}
+
 /** Execute one tool call by name; unknown tools return an honest failure. */
 async function dispatchToolCall(
   client: SupabaseClient,
@@ -960,6 +1099,12 @@ async function dispatchToolCall(
   }
   if (name === 'play_media') {
     return executePlayMedia(rawArgs);
+  }
+  if (name === 'open_url') {
+    return executeOpenUrl(rawArgs);
+  }
+  if (name === 'send_email') {
+    return executeSendEmailDraft(rawArgs);
   }
   return {
     content: JSON.stringify({ success: false, error: `Unknown tool: ${name ?? '(missing)'}` }),
@@ -1444,10 +1589,12 @@ const RECOVERABLE_TOOL_NAMES = new Set([
   'save_memory',
   'web_search',
   'play_media',
+  'open_url',
+  'send_email',
 ]);
 
 const FUNCTION_CALL_RE =
-  /\b(create_task|update_task|save_memory|web_search|play_media)\s*\(\s*([\s\S]*?)\)/g;
+  /\b(create_task|update_task|save_memory|web_search|play_media|open_url|send_email)\s*\(\s*([\s\S]*?)\)/g;
 
 /**
  * Parse `key="value", key2='value', flag=true` kwargs ( top-level comma
@@ -1802,6 +1949,50 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
       '{"success":true,"title":"lofi hip hop radio - beats to relax/study to","platform":"youtube","message":"Now playing \\"lofi hip hop radio - beats to relax/study to\\" for the user. Confirm briefly in one short sentence."}',
   } as ChatCompletionMessageParam,
   { role: 'assistant', content: 'Playing "lofi hip hop radio - beats to relax/study to" now.' },
+  { role: 'user', content: 'Open github' },
+  {
+    role: 'assistant',
+    content: null,
+    tool_calls: [
+      {
+        id: 'call_demo7',
+        type: 'function',
+        function: {
+          name: 'open_url',
+          arguments: '{"target":"github"}',
+        },
+      },
+    ],
+  } as ChatCompletionMessageParam,
+  {
+    role: 'tool',
+    tool_call_id: 'call_demo7',
+    content:
+      '{"success":true,"label":"GitHub","url":"https://github.com","message":"Opening GitHub for the user in a new tab. Confirm briefly in one short sentence."}',
+  } as ChatCompletionMessageParam,
+  { role: 'assistant', content: 'Opening GitHub for you.' },
+  { role: 'user', content: 'Email alex@example.com about the Friday deadline' },
+  {
+    role: 'assistant',
+    content: null,
+    tool_calls: [
+      {
+        id: 'call_demo8',
+        type: 'function',
+        function: {
+          name: 'send_email',
+          arguments: '{"to":"alex@example.com","subject":"Friday deadline","body":"Hi Alex,\\n\\nJust checking in on the Friday deadline.\\n\\nThanks!"}',
+        },
+      },
+    ],
+  } as ChatCompletionMessageParam,
+  {
+    role: 'tool',
+    tool_call_id: 'call_demo8',
+    content:
+      '{"success":true,"draft":true,"message":"A draft confirmation card is now shown to the user. Tell them to review the draft and press Send to actually send it — do NOT claim it was sent."}',
+  } as ChatCompletionMessageParam,
+  { role: 'assistant', content: 'I drafted that email for you — review it above and press Send when you\'re ready.' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1941,7 +2132,7 @@ export async function chat(
       messages,
       // save_memory is appended as tool #1 so `create_task` keeps its
       // position as tools[0] (asserted by the existing tool suite).
-      tools: [createTaskTool, updateTaskTool, saveMemoryTool, webSearchTool, playMediaTool],
+      tools: [createTaskTool, updateTaskTool, saveMemoryTool, webSearchTool, playMediaTool, openUrlTool, sendEmailTool],
       tool_choice: 'auto',
       temperature: 0.3,
     });

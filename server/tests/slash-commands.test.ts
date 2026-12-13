@@ -420,4 +420,58 @@ describe('slash-command fast path: /search and /play (Pass 2)', () => {
     expect(res.body.reply).toBe('LLM reply');
     expect(openaiCreate).toHaveBeenCalled();
   });
+
+  it('/open github returns an OPEN_URL action without calling the LLM', async () => {
+    const res = await postChat('/open github');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('GitHub');
+    expect(res.body.client_actions).toEqual([
+      { type: 'OPEN_URL', label: 'GitHub', url: 'https://github.com' },
+    ]);
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('natural-language "open jiosaavn" hits the fast path', async () => {
+    const res = await postChat('open jiosaavn');
+
+    expect(res.status).toBe(200);
+    expect(res.body.client_actions).toEqual([
+      { type: 'OPEN_URL', label: 'JioSaavn', url: 'https://www.jiosaavn.com' },
+    ]);
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('"open tasks" is NOT intercepted (board talk, goes to the LLM)', async () => {
+    const res = await postChat('open tasks please');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('LLM reply');
+    expect(openaiCreate).toHaveBeenCalled();
+  });
+
+  it('/email produces a CONFIRM_EMAIL draft action and sends NOTHING yet', async () => {
+    const res = await postChat('/email alex@example.com | Friday deadline | Hi Alex, checking in.');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toMatch(/review/i);
+    expect(res.body.client_actions).toEqual([
+      {
+        type: 'CONFIRM_EMAIL',
+        to: 'alex@example.com',
+        subject: 'Friday deadline',
+        body: 'Hi Alex, checking in.',
+      },
+    ]);
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('/email with an invalid recipient replies with guidance and no action', async () => {
+    const res = await postChat('/email not-an-email | Hi | Body');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('not a valid email');
+    expect(res.body.client_actions).toBeUndefined();
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
 });

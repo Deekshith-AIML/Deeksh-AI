@@ -12,7 +12,8 @@
 import { Bot, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { buildDocumentCitationHref } from '../../../../shared/citation-link';
-import type { ChatMessage } from '@/types';
+import EmailDraftCard from './EmailDraftCard';
+import type { ChatMessage, ConfirmEmailAction } from '@/types';
 
 interface ChatBubbleProps {
   message: ChatMessage;
@@ -77,6 +78,12 @@ export function ChatBubble({ message }: ChatBubbleProps) {
                 ))}
               </div>
             )}
+            {/* Draft-first email confirmation (nothing sent until confirmed) */}
+            {message.client_actions
+              ?.filter((a): a is ConfirmEmailAction => a.type === 'CONFIRM_EMAIL')
+              .map((a, i) => (
+                <EmailDraftCard key={`email-${i}`} action={a} />
+              ))}
           </>
         )}
       </div>

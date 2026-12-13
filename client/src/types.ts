@@ -219,6 +219,8 @@ export interface ChatMessage {
   isLoading?: boolean;
   /** Resolvable document citations (Knowledge Base answers). */
   sources?: DocumentSource[];
+  /** Client actions emitted with this reply (PLAY_MEDIA / OPEN_URL / CONFIRM_EMAIL). */
+  client_actions?: ClientAction[];
 }
 
 // ---------------------------------------------------------------------------
@@ -282,13 +284,34 @@ export interface ChatResponse {
   client_actions?: ClientAction[];
 }
 
-/** An instruction for the web client to execute locally after a chat turn. */
-export interface ClientAction {
+/**
+ * Client-side actions emitted by tools, executed locally by the web
+ * client after a chat turn. Discriminated union on `type`:
+ *   - PLAY_MEDIA     → YouTube mini-player (or external open)
+ *   - OPEN_URL       → open the site + show an "Opened …" pill
+ *   - CONFIRM_EMAIL  → draft confirmation card (nothing sent yet)
+ */
+export type ClientAction = PlayMediaAction | OpenUrlAction | ConfirmEmailAction;
+
+export interface PlayMediaAction {
   type: 'PLAY_MEDIA';
   title: string;
   url: string;
   embedId: string | null;
   platform: 'youtube' | 'spotify';
+}
+
+export interface OpenUrlAction {
+  type: 'OPEN_URL';
+  label: string;
+  url: string;
+}
+
+export interface ConfirmEmailAction {
+  type: 'CONFIRM_EMAIL';
+  to: string;
+  subject: string;
+  body: string;
 }
 
 /** Standard error envelope returned by failing endpoints. */

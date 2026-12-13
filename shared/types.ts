@@ -307,8 +307,16 @@ export interface ChatResponse {
   client_actions?: ClientAction[];
 }
 
-/** An instruction for the web client to execute locally after a chat turn. */
-export interface ClientAction {
+/**
+ * Client-side actions emitted by tools, executed locally by the web
+ * client after a chat turn. Discriminated union on `type`:
+ *   - PLAY_MEDIA     → YouTube mini-player (or external open)
+ *   - OPEN_URL       → open the site + show an "Opened …" pill
+ *   - CONFIRM_EMAIL  → draft confirmation card (nothing sent yet)
+ */
+export type ClientAction = PlayMediaAction | OpenUrlAction | ConfirmEmailAction;
+
+export interface PlayMediaAction {
   type: 'PLAY_MEDIA';
   /** Track title (real video title, or the query when unresolved). */
   title: string;
@@ -317,6 +325,20 @@ export interface ClientAction {
   /** YouTube video id for embedding; null → open `url` in a new tab. */
   embedId: string | null;
   platform: 'youtube' | 'spotify';
+}
+
+export interface OpenUrlAction {
+  type: 'OPEN_URL';
+  /** Human-friendly label for the opened site. */
+  label: string;
+  url: string;
+}
+
+export interface ConfirmEmailAction {
+  type: 'CONFIRM_EMAIL';
+  to: string;
+  subject: string;
+  body: string;
 }
 
 /** Standard error envelope returned by all failing endpoints. */

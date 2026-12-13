@@ -27,7 +27,7 @@ import api from '@/lib/api';
 import { useTaskStore } from './useTaskStore';
 import { useReminderStore } from './useReminderStore';
 import { useDocumentStore } from './useDocumentStore';
-import type { ChatMessage, ChatResponse, ClientAction } from '@/types';
+import type { ChatMessage, ChatResponse, OpenUrlAction, PlayMediaAction } from '@/types';
 
 // ---------------------------------------------------------------------------
 // Store shape
@@ -50,7 +50,13 @@ interface ChatState {
    * The track currently loaded in the MediaPlayerBar (set when a chat
    * response carries a PLAY_MEDIA client action; null when dismissed/idle).
    */
-  activeMedia: ClientAction | null;
+  activeMedia: PlayMediaAction | null;
+  /**
+   * The most recent OPEN_URL target (set when a chat response carries an
+   * OPEN_URL action). The ActionBanner pill shows it as the fallback link
+   * in case popup blockers stopped the automatic tab open.
+   */
+  openedUrl: { label: string; url: string } | null;
   /** Last error message, if any. */
   error: string | null;
 
@@ -58,6 +64,8 @@ interface ChatState {
   sendMessage: (content: string) => Promise<void>;
   /** Dismiss the media player bar. */
   clearMedia: () => void;
+  /** Dismiss the "Opened …" pill. */
+  clearOpenedUrl: () => void;
   /** Reset the error banner. */
   clearError: () => void;
 }
@@ -85,6 +93,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   isLoading: false,
   chatStage: null,
   activeMedia: null,
+  openedUrl: null,
   error: null,
 
   sendMessage: async (content: string) => {
@@ -147,17 +156,32 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 created_at: new Date().toISOString(),
                 isLoading: false,
                 sources: data.sources,
+                client_actions: data.client_actions,
               }
             : m,
         ),
         isLoading: false,
       }));
 
-      // 4. Media: a PLAY_MEDIA client action (play_media tool or /play)
-      //    loads the track into the mini-player bar immediately.
-      const playAction = data.client_actions?.find((a) => a.type === 'PLAY_MEDIA');
+      // 4. Client actions: PLAY_MEDIA loads the mini-player; OPEN_URL opens
+      //    a new tab (best-effort — popup blockers may stop it, hence the
+      //    confirmation pill with a clickable fallback link).
+      const playAction = data.client_actions?.find(
+        (a): a is PlayMediaAction => a.type === 'PLAY_MEDIA',
+      );
       if (playAction) {
         set({ activeMedia: playAction });
+      }
+      const openAction = data.client_actions?.find(
+        (a): a is OpenUrlAction => a.type === 'OPEN_URL',
+      );
+      if (openAction) {
+        try {
+          window.open(openAction.url, '_blank', 'noopener,noreferrer');
+        } catch {
+          // Popup blocked — the pill below remains the fallback.
+        }
+        set({ openedUrl: { label: openAction.label, url: openAction.url } });
       }
 
       // 5. CRUCIAL: signal the Kanban board to re-fetch (via the lifted
@@ -187,6 +211,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   clearMedia: () => set({ activeMedia: null }),
+
+  clearOpenedUrl: () => set({ openedUrl: null }),
 
   clearError: () => set({ error: null }),
 }));

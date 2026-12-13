@@ -31,6 +31,7 @@ import integrationRoutes from './routes/integration.routes.js';
 import memoryRoutes from './routes/memory.routes.js';
 import documentRoutes from './routes/document.routes.js';
 import approvalRoutes from './routes/approval.routes.js';
+import emailRoutes from './routes/email.routes.js';
 import healthRoutes from './routes/health.routes.js';
 import { AuthError } from './services/auth.service.js';
 import { AiServiceError } from './services/ai.service.js';
@@ -102,6 +103,7 @@ export function createApp(): Express {
   app.use('/api/memories', memoryRoutes);
   app.use('/api/documents', documentRoutes);
   app.use('/api/approvals', approvalRoutes);
+  app.use('/api/email', emailRoutes);
 
   // 404 handler for unmatched routes.
   app.use((req: Request, res: Response) => {

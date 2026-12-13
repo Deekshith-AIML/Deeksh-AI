@@ -31,6 +31,8 @@ import type { ChatResponse, TaskPriority } from '../../../shared/types.js';
 import * as taskService from './task.service.js';
 import { searchWeb } from './search.service.js';
 import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
+import { resolveTargetUrl } from './url.service.js';
+import { validateEmailDraft } from './email.service.js';
 
 // ---------------------------------------------------------------------------
 // Parsing (pure — unit-testable without a database)
@@ -40,7 +42,9 @@ export type SlashCommand =
   | { kind: 'todo'; title: string; priority: TaskPriority }
   | { kind: 'done'; target: string }
   | { kind: 'search'; query: string }
-  | { kind: 'play'; query: string; platform: MediaPlatform };
+  | { kind: 'play'; query: string; platform: MediaPlatform }
+  | { kind: 'open'; target: string }
+  | { kind: 'email'; to: string; subject: string; body: string };
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -90,10 +94,46 @@ function parseNaturalLanguagePlay(trimmed: string): SlashCommand | null {
   return { kind: 'play', query, platform };
 }
 
+const NL_OPEN_RE = /^(?:please\s+|can you\s+)?open\s+(.+)$/i;
+/** "open tasks/bugs/…" talks about the board, not a website — no intercept. */
+const NL_OPEN_EXCLUDE_RE = /^(?:the\s+|my\s+)?(tasks?|bugs?|issues?|tickets?)\b/i;
+const NL_OPEN_MAX_TARGET_CHARS = 80;
+
+/** Natural-language site intent ("open github") → open command. */
+function parseNaturalLanguageOpen(trimmed: string): SlashCommand | null {
+  const m = NL_OPEN_RE.exec(trimmed);
+  if (!m) return null;
+  const target = m[1]!.trim();
+  if (!target || target.length > NL_OPEN_MAX_TARGET_CHARS) return null;
+  if (NL_OPEN_EXCLUDE_RE.test(target)) return null;
+  return { kind: 'open', target };
+}
+
+/** Parse `/email <to> | <subject> | <body>` (body may contain further pipes). */
+function parseEmailCommand(rest: string): SlashCommand | null {
+  const firstPipe = rest.indexOf('|');
+  if (firstPipe < 0) return { kind: 'email', to: rest.trim(), subject: '', body: '' };
+  const secondPipe = rest.indexOf('|', firstPipe + 1);
+  if (secondPipe < 0) {
+    return {
+      kind: 'email',
+      to: rest.slice(0, firstPipe).trim(),
+      subject: rest.slice(firstPipe + 1).trim(),
+      body: '',
+    };
+  }
+  return {
+    kind: 'email',
+    to: rest.slice(0, firstPipe).trim(),
+    subject: rest.slice(firstPipe + 1, secondPipe).trim(),
+    body: rest.slice(secondPipe + 1).trim(),
+  };
+}
+
 export function parseSlashCommand(message: string): SlashCommand | null {
   const trimmed = message.trim();
   if (!trimmed.startsWith('/')) {
-    return parseNaturalLanguagePlay(trimmed);
+    return parseNaturalLanguagePlay(trimmed) ?? parseNaturalLanguageOpen(trimmed);
   }
 
   const spaceIdx = trimmed.indexOf(' ');
@@ -123,6 +163,14 @@ export function parseSlashCommand(message: string): SlashCommand | null {
   if (command === '/play') {
     const { query, platform } = extractPlayPlatform(rest);
     return { kind: 'play', query, platform };
+  }
+
+  if (command === '/open') {
+    return { kind: 'open', target: rest };
+  }
+
+  if (command === '/email') {
+    return parseEmailCommand(rest);
   }
 
   return null;
@@ -212,6 +260,51 @@ export async function executeSlashCommand(
           url: track.url,
           embedId: track.embedId,
           platform: track.platform,
+        },
+      ],
+    };
+  }
+
+  if (command.kind === 'open') {
+    const target = command.target.trim();
+    if (!target) {
+      return slashReply('Usage: /open <site> — e.g. /open github', false);
+    }
+    const resolved = await resolveTargetUrl(target);
+    return {
+      reply: `Opening **${resolved.label}**`,
+      model: SLASH_MODEL,
+      tasks_changed: false,
+      document_context_used: false,
+      client_actions: [
+        { type: 'OPEN_URL', label: resolved.label, url: resolved.url },
+      ],
+    };
+  }
+
+  if (command.kind === 'email') {
+    // Draft-first: validate and hand the user a confirmation card.
+    // NOTHING is sent here — dispatch happens only via POST /api/email/send
+    // after the user reviews/edits and presses Send in the UI.
+    const draft = { to: command.to, subject: command.subject, body: command.body };
+    const validation = validateEmailDraft(draft);
+    if (!validation.ok) {
+      return slashReply(
+        `I couldn't prepare that email: ${validation.error} Use: /email <to> | <subject> | <body>`,
+        false,
+      );
+    }
+    return {
+      reply: 'Draft ready — review it below and press Send when you\'re happy with it.',
+      model: SLASH_MODEL,
+      tasks_changed: false,
+      document_context_used: false,
+      client_actions: [
+        {
+          type: 'CONFIRM_EMAIL',
+          to: draft.to.trim(),
+          subject: draft.subject,
+          body: draft.body,
         },
       ],
     };

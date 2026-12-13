@@ -199,7 +199,7 @@ describe('Phase 12 RAG answer path', () => {
     expect(offered).toContain('create_task');
     expect(offered).toContain('update_task');
     expect(offered).toContain('save_memory');
-    expect(offered).toHaveLength(5);
+    expect(offered).toHaveLength(7);
 
     // The real configured credential is never copied into the prompt.
     const key = process.env.GEMINI_API_KEY ?? '';

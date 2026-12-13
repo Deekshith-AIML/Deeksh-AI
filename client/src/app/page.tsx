@@ -21,6 +21,7 @@ import AuthGate from '@/components/auth/AuthGate';
 import AccountMenu from '@/components/auth/AccountMenu';
 import { useChatStore } from '@/store/useChatStore';
 import MediaPlayerBar from '@/components/MediaPlayerBar';
+import ActionBanner from '@/components/ActionBanner';
 import DailyBriefingBar from '@/components/DailyBriefingBar';
 import FocusTimerBanner from '@/components/FocusTimerBanner';
 
@@ -124,6 +125,9 @@ function Dashboard() {
 
       {/* Media mini-player (opens on PLAY_MEDIA chat actions) */}
       <MediaPlayerBar />
+
+      {/* "Opened <site>" confirmation pill (opens on OPEN_URL actions) */}
+      <ActionBanner />
     </main>
   );
 }
