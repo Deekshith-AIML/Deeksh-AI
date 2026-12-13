@@ -1007,6 +1007,17 @@ class FakeQuery implements PromiseLike<FakeResult> {
           // Append-only in production (no DELETE policy is granted); the
           // fake supports it only for test hygiene.
           state.agentAuditEvents = keep as unknown as FakeAgentAuditEvent[];
+        } else if (this.table === 'chat_threads') {
+          // Emulate ON DELETE CASCADE to chat_messages (migration 0019 FK).
+          const removedThreadIds = new Set(
+            rows.filter((r) => this.matches(r)).map((r) => String(r.id)),
+          );
+          state.chatMessages = state.chatMessages.filter(
+            (m) => !removedThreadIds.has(m.thread_id),
+          );
+          state.chatThreads = keep as unknown as FakeChatThread[];
+        } else if (this.table === 'chat_messages') {
+          state.chatMessages = keep as unknown as FakeChatMessage[];
         }
         return this.returning ? this.applyTerminal(removed) : { data: null, error: null };
       }

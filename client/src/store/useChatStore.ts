@@ -27,7 +27,13 @@ import api from '@/lib/api';
 import { useTaskStore } from './useTaskStore';
 import { useReminderStore } from './useReminderStore';
 import { useDocumentStore } from './useDocumentStore';
-import type { ChatMessage, ChatResponse, OpenUrlAction, PlayMediaAction } from '@/types';
+import type {
+  ChatMessage,
+  ChatResponse,
+  ChatThreadSummary,
+  OpenUrlAction,
+  PlayMediaAction,
+} from '@/types';
 
 // ---------------------------------------------------------------------------
 // Store shape
@@ -63,6 +69,12 @@ interface ChatState {
    * in case popup blockers stopped the automatic tab open.
    */
   openedUrl: { label: string; url: string } | null;
+  /** Saved conversation threads (thread switcher / command palette). */
+  threads: ChatThreadSummary[];
+  /** Chat composer text (lifted so the command palette can pre-fill it). */
+  composerText: string;
+  /** Command palette visibility (Ctrl/Cmd+K). */
+  paletteOpen: boolean;
   /** Last error message, if any. */
   error: string | null;
 
@@ -76,6 +88,16 @@ interface ChatState {
   hydrateHistory: () => Promise<void>;
   /** Start a fresh thread ("New Chat"): POST /chat/threads + clear window. */
   startNewThread: () => Promise<void>;
+  /** Refresh the saved-threads list from GET /api/chat/threads. */
+  loadThreads: () => Promise<void>;
+  /** Switch the visible conversation to another thread (loads its history). */
+  switchThread: (threadId: string) => Promise<void>;
+  /** Delete a saved thread; if it was active, move to the next/fresh one. */
+  deleteThread: (threadId: string) => Promise<void>;
+  /** Set the chat composer text (user typing, voice, palette pre-fill). */
+  setComposerText: (text: string) => void;
+  /** Open/close the Ctrl+K command palette. */
+  setPaletteOpen: (open: boolean) => void;
   /** Dismiss the media player bar. */
   clearMedia: () => void;
   /** Dismiss the "Opened …" pill. */
@@ -121,6 +143,42 @@ function persistThreadId(threadId: string | null): void {
 }
 
 // ---------------------------------------------------------------------------
+// History fetch helpers (shared by hydrate + thread switching)
+// ---------------------------------------------------------------------------
+
+interface ThreadHistoryResponse {
+  thread: { id: string };
+  messages: Array<{
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    created_at?: string;
+    client_actions?: ChatMessage['client_actions'];
+    sources?: ChatMessage['sources'];
+  }>;
+}
+
+function mapHistoryMessages(
+  rows: ThreadHistoryResponse['messages'],
+): ChatMessage[] {
+  return rows.map((m) => ({
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    created_at: m.created_at,
+    sources: m.sources ?? undefined,
+    client_actions: m.client_actions ?? undefined,
+  }));
+}
+
+async function fetchThreadHistory(threadId: string | null): Promise<ThreadHistoryResponse> {
+  const { data } = await api.get<ThreadHistoryResponse>(
+    `/chat/history${threadId ? `?threadId=${encodeURIComponent(threadId)}` : ''}`,
+  );
+  return data;
+}
+
+// ---------------------------------------------------------------------------
 // Store implementation
 // ---------------------------------------------------------------------------
 
@@ -130,6 +188,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   chatStage: null,
   activeMedia: null,
   openedUrl: null,
+  threads: [],
+  composerText: '',
+  paletteOpen: false,
   threadId: readStoredThreadId(),
   error: null,
 
@@ -258,33 +319,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // Only hydrate a fresh window: never clobber optimistic/live turns.
     if (get().messages.length > 0 || get().isLoading) return;
 
-    const threadId = get().threadId;
     try {
-      const { data } = await api.get<{
-        thread: { id: string };
-        messages: Array<{
-          id: string;
-          role: 'user' | 'assistant';
-          content: string;
-          created_at?: string;
-          client_actions?: ChatMessage['client_actions'];
-          sources?: ChatMessage['sources'];
-        }>;
-      }>(`/chat/history${threadId ? `?threadId=${encodeURIComponent(threadId)}` : ''}`);
-
+      const data = await fetchThreadHistory(get().threadId);
       if (!data?.thread?.id || !Array.isArray(data.messages)) return;
 
       persistThreadId(data.thread.id);
       set({
         threadId: data.thread.id,
-        messages: data.messages.map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          created_at: m.created_at,
-          sources: m.sources ?? undefined,
-          client_actions: m.client_actions ?? undefined,
-        })),
+        messages: mapHistoryMessages(data.messages),
       });
     } catch {
       // Best-effort UX: a failed hydration leaves the (empty) composer usable.
@@ -308,6 +350,59 @@ export const useChatStore = create<ChatState>((set, get) => ({
       set({ error: err instanceof Error ? err.message : 'Failed to start a new chat' });
     }
   },
+
+  loadThreads: async () => {
+    try {
+      const { data } = await api.get<{ threads: ChatThreadSummary[] }>('/chat/threads');
+      if (Array.isArray(data?.threads)) {
+        set({ threads: data.threads });
+      }
+    } catch {
+      // Best-effort: the switcher/palette simply show what they have.
+    }
+  },
+
+  switchThread: async (threadId) => {
+    if (get().isLoading) return;
+    try {
+      const data = await fetchThreadHistory(threadId);
+      if (!data?.thread?.id || !Array.isArray(data.messages)) return;
+      persistThreadId(data.thread.id);
+      set({
+        threadId: data.thread.id,
+        messages: mapHistoryMessages(data.messages),
+        chatStage: null,
+        error: null,
+      });
+    } catch {
+      // Keep the current window on failure (don't strand the user).
+    }
+  },
+
+  deleteThread: async (threadId) => {
+    const wasActive = get().threadId === threadId;
+    try {
+      await api.delete(`/chat/threads/${encodeURIComponent(threadId)}`);
+    } catch {
+      await get().loadThreads().catch(() => undefined);
+      return;
+    }
+
+    set((state) => ({ threads: state.threads.filter((t) => t.id !== threadId) }));
+
+    if (wasActive) {
+      const next = get().threads[0];
+      if (next) {
+        await get().switchThread(next.id);
+      } else {
+        await get().startNewThread();
+      }
+    }
+  },
+
+  setComposerText: (text) => set({ composerText: text }),
+
+  setPaletteOpen: (open) => set({ paletteOpen: open }),
 
   clearMedia: () => set({ activeMedia: null }),
 

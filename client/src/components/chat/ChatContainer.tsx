@@ -19,6 +19,7 @@ import { useEffect, useRef } from 'react';
 import { Loader2, MessageSquare, Plus } from 'lucide-react';
 import { useChatStore, type ChatStage } from '@/store/useChatStore';
 import ChatBubble from './ChatBubble';
+import ThreadSwitcher from './ThreadSwitcher';
 
 const STAGE_LABELS: Record<ChatStage, string> = {
   analyzing: 'Analyzing request…',
@@ -44,7 +45,8 @@ export function ChatContainer() {
   }, [messages, chatStage]);
 
   const toolbar = (
-    <div className="flex items-center justify-end border-b border-slate-100 px-4 py-2">
+    <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2">
+      <ThreadSwitcher />
       <button
         type="button"
         onClick={() => void startNewThread()}

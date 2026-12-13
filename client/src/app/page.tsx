@@ -22,6 +22,7 @@ import AccountMenu from '@/components/auth/AccountMenu';
 import { useChatStore } from '@/store/useChatStore';
 import MediaPlayerBar from '@/components/MediaPlayerBar';
 import ActionBanner from '@/components/ActionBanner';
+import CommandPalette from '@/components/CommandPalette';
 import DailyBriefingBar from '@/components/DailyBriefingBar';
 import FocusTimerBanner from '@/components/FocusTimerBanner';
 
@@ -55,6 +56,8 @@ function ChatErrorBanner() {
  * independent of this guard.
  */
 function Dashboard() {
+  const setPaletteOpen = useChatStore((state) => state.setPaletteOpen);
+
   return (
     <main className="h-dvh w-full overflow-hidden bg-slate-100">
       <div className="mx-auto flex h-full max-w-7xl flex-col lg:flex-row">
@@ -103,6 +106,20 @@ function Dashboard() {
           <header className="flex items-center gap-2 border-b border-slate-200 bg-white px-6 py-3">
             <ListTodo className="h-5 w-5 text-slate-700" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-slate-900">My Tasks</h2>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Open command palette"
+              className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <span>Search or command</span>
+              <kbd className="rounded border border-slate-300 bg-white px-1 font-sans text-[10px] font-semibold">
+                Ctrl
+              </kbd>
+              <kbd className="rounded border border-slate-300 bg-white px-1 font-sans text-[10px] font-semibold">
+                K
+              </kbd>
+            </button>
           </header>
 
           {/* Instant daily briefing + filter chips (0 LLM/API calls) */}
@@ -128,6 +145,9 @@ function Dashboard() {
 
       {/* "Opened <site>" confirmation pill (opens on OPEN_URL actions) */}
       <ActionBanner />
+
+      {/* Global Ctrl/Cmd+K command palette */}
+      <CommandPalette />
     </main>
   );
 }

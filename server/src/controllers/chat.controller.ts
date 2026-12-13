@@ -194,3 +194,45 @@ export async function createThreadHandler(
     next(err);
   }
 }
+
+/** GET /api/chat/threads — the user's threads, most recent first. */
+export async function listThreadsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { userId } = getAuth(req);
+    const db = getDb(req);
+    const threads = await contextService.listUserThreads(db, userId);
+    res.status(200).json({ threads });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** DELETE /api/chat/threads/:id — 200 when deleted, 404 otherwise. */
+export async function deleteThreadHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { userId } = getAuth(req);
+    const db = getDb(req);
+    const threadId = req.params.id;
+    if (!threadId) {
+      res.status(404).json({ error: 'Thread not found' });
+      return;
+    }
+
+    const deleted = await contextService.deleteUserThread(db, userId, threadId);
+    if (!deleted) {
+      res.status(404).json({ error: 'Thread not found' });
+      return;
+    }
+    res.status(200).json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}

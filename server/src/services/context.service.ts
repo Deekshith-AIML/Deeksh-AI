@@ -118,6 +118,59 @@ export async function getThread(
   return (data as ChatThread | null) ?? null;
 }
 
+/** Lightweight thread summary for list UIs (switcher/palette). */
+export interface ChatThreadSummary {
+  id: string;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * List the user's threads, most recently active first. Ownership-scoped
+ * (+ RLS): other users' threads are never returned.
+ */
+export async function listUserThreads(
+  client: SupabaseClient,
+  userId: string,
+  limit = 25,
+): Promise<ChatThreadSummary[]> {
+  const { data, error } = await client
+    .from('chat_threads')
+    .select('id, title, created_at, updated_at')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false })
+    .limit(limit);
+
+  if (error) {
+    throw new ChatContextError(`Failed to list chat threads: ${error.message}`, error.code);
+  }
+  return (data ?? []) as ChatThreadSummary[];
+}
+
+/**
+ * Delete a thread owned by the user (chat_messages cascade via FK).
+ * Returns false when the thread does not exist or belongs to someone
+ * else — indistinguishable by design.
+ */
+export async function deleteUserThread(
+  client: SupabaseClient,
+  userId: string,
+  threadId: string,
+): Promise<boolean> {
+  const { data, error } = await client
+    .from('chat_threads')
+    .delete()
+    .eq('id', threadId)
+    .eq('user_id', userId)
+    .select('id');
+
+  if (error) {
+    throw new ChatContextError(`Failed to delete chat thread: ${error.message}`, error.code);
+  }
+  return (data?.length ?? 0) > 0;
+}
+
 /**
  * Resolve the active thread: the requested one when it exists and
  * belongs to the user, otherwise the user's most recently updated

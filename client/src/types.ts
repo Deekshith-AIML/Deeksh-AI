@@ -267,6 +267,14 @@ export interface DocumentSource {
   similarity: number;
 }
 
+/** Lightweight thread row for the switcher/palette lists. */
+export interface ChatThreadSummary {
+  id: string;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 /** Successful response returned by `POST /api/chat`. */
 export interface ChatResponse {
   reply: string;

@@ -13,6 +13,8 @@ import {
   chatHandler,
   getChatHistoryHandler,
   createThreadHandler,
+  listThreadsHandler,
+  deleteThreadHandler,
 } from '../controllers/chat.controller.js';
 
 const router = Router();
@@ -22,6 +24,8 @@ router.use(requireAuth);
 
 router.get('/history', getChatHistoryHandler);
 router.post('/threads', createThreadHandler);
+router.get('/threads', listThreadsHandler);
+router.delete('/threads/:id', deleteThreadHandler);
 router.post('/', chatHandler);
 
 export default router;

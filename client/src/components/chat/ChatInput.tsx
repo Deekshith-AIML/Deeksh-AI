@@ -68,8 +68,11 @@ function getRecognitionCtor(): RecognitionCtor | undefined {
 // ---------------------------------------------------------------------------
 
 export function ChatInput() {
-  const [value, setValue] = useState('');
   const [listening, setListening] = useState(false);
+  // Composer text lives in the chat store so the command palette can
+  // pre-fill it (e.g. "/todo ") and focus the input.
+  const value = useChatStore((state) => state.composerText);
+  const setValue = useChatStore((state) => state.setComposerText);
   const sendMessage = useChatStore((state) => state.sendMessage);
   const isLoading = useChatStore((state) => state.isLoading);
 
