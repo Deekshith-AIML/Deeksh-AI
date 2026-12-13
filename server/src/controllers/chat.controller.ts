@@ -17,6 +17,11 @@ import type { Request, Response, NextFunction } from 'express';
 import { chatRequestSchema } from '../../../shared/schemas.js';
 import * as aiService from '../services/ai.service.js';
 import * as MemoryService from '../services/memory.service.js';
+import {
+  parseSlashCommand,
+  executeSlashCommand,
+  type SlashCommand,
+} from '../services/slash-commands.js';
 import { getAuth, getDb } from '../middleware/auth.middleware.js';
 import type { ChatResponse } from '../../../shared/types.js';
 
@@ -36,13 +41,22 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     // 3. Persist the user's message (best-effort; failures are logged).
     const messageId = await aiService.saveMessage(db, userId, 'user', parsed.data.message);
 
-    // 4. Run the OpenAI chat + tool-calling loop. History is loaded inside
-    //    the service, scoped to `userId`. Upstream failures surface as
-    //    AiServiceError with a client-safe message.
-    const response: ChatResponse = await aiService.chat(db, userId, parsed.data.message, messageId ?? null, {
-      documentIds: parsed.data.document_ids,
-      useDocuments: parsed.data.use_documents,
-    });
+    // 4a. Slash-command fast path: /todo and /done execute instantly via
+    //     the task service (no LLM round-trip — works even when the AI
+    //     provider is slow/down). The response flows through the same
+    //     steps below (assistant reply saved, board refreshed client-side
+    //     via `tasks_changed` + the always-on post-turn task refetch).
+    const slash: SlashCommand | null = parseSlashCommand(parsed.data.message);
+
+    // 4b. Otherwise run the OpenAI chat + tool-calling loop. History is
+    //     loaded inside the service, scoped to `userId`. Upstream failures
+    //     surface as AiServiceError with a client-safe message.
+    const response: ChatResponse = slash
+      ? await executeSlashCommand(db, userId, slash)
+      : await aiService.chat(db, userId, parsed.data.message, messageId ?? null, {
+          documentIds: parsed.data.document_ids,
+          useDocuments: parsed.data.use_documents,
+        });
 
     // 5. Persist the assistant's reply (best-effort).
     const assistantId = await aiService.saveMessage(db, userId, 'assistant', response.reply);

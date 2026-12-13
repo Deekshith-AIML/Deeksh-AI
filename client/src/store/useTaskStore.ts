@@ -35,14 +35,26 @@ interface TaskState {
   isLoading: boolean;
   /** Last error message, if any. Cleared on the next successful action. */
   error: string | null;
+  /**
+   * Monotonic counter bumped by `refreshTasks()` whenever an external
+   * event (e.g. a completed chat turn) may have changed tasks. KanbanBoard
+   * watches it and re-fetches — this is the chat→board sync trigger.
+   */
+  refreshTrigger: number;
 
   /** Fetch all tasks from the backend and replace local state. */
   fetchTasks: () => Promise<void>;
+  /**
+   * Signal that tasks may have changed elsewhere. Bumps `refreshTrigger`;
+   * the mounted KanbanBoard re-fetches on the change. No-op fetch itself
+   * when nothing is mounted (the board fetches fresh on mount).
+   */
+  refreshTasks: () => void;
   /** Create a task via POST /tasks and prepend it to the local list. */
   createTask: (input: CreateTaskInput) => Promise<Task | null>;
   /** Update arbitrary fields on a task via PUT /tasks/:id. */
   updateTask: (id: string, input: UpdateTaskInput) => Promise<Task | null>;
-  /** Convenience wrapper that only changes a task's status. */
+  /** Convenience wrapper that only changes a task's status. Optimistic. */
   updateTaskStatus: (id: string, status: TaskStatus) => Promise<void>;
   /** Delete a task via DELETE /tasks/:id and remove it locally. */
   deleteTask: (id: string) => Promise<boolean>;
@@ -58,6 +70,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   tasks: [],
   isLoading: false,
   error: null,
+  refreshTrigger: 0,
 
   fetchTasks: async () => {
     set({ isLoading: true, error: null });
@@ -70,6 +83,10 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         isLoading: false,
       });
     }
+  },
+
+  refreshTasks: () => {
+    set((state) => ({ refreshTrigger: state.refreshTrigger + 1 }));
   },
 
   createTask: async (input: CreateTaskInput) => {
@@ -101,7 +118,28 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   },
 
   updateTaskStatus: async (id: string, status: TaskStatus) => {
-    await get().updateTask(id, { status });
+    const previous = get().tasks.find((t) => t.id === id);
+    if (!previous || previous.status === status) return;
+
+    // 1. Optimistic — move the card immediately so the board feels instant.
+    set((state) => ({
+      error: null,
+      tasks: state.tasks.map((t) => (t.id === id ? { ...t, status } : t)),
+    }));
+
+    try {
+      // 2. Persist; reconcile with the server's canonical row.
+      const { data } = await api.put<TaskResponse>(`/tasks/${id}`, { status });
+      set((state) => ({
+        tasks: state.tasks.map((t) => (t.id === id ? data.task : t)),
+      }));
+    } catch (err) {
+      // 3. Roll back to the pre-move snapshot and surface the failure.
+      set((state) => ({
+        error: err instanceof Error ? err.message : 'Failed to update task',
+        tasks: state.tasks.map((t) => (t.id === id ? previous : t)),
+      }));
+    }
   },
 
   deleteTask: async (id: string) => {

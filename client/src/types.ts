@@ -276,6 +276,8 @@ export interface ChatResponse {
   };
   sources?: DocumentSource[];
   document_context_used?: boolean;
+  /** True when the turn mutated tasks (slash-command fast path). */
+  tasks_changed?: boolean;
 }
 
 /** Standard error envelope returned by failing endpoints. */

@@ -3,8 +3,13 @@
  * -----------------------------------
  * Three-column Kanban board (To Do → In Progress → Done).
  * - Fetches tasks from the backend on mount.
- * - Subscribes to the task store so it re-renders automatically when the
- *   AI chat flow refreshes tasks after a `create_task` tool call.
+ * - Reactively re-fetches when `refreshTrigger` bumps (a completed chat
+ *   turn — LLM tool or /todo /done slash command — signals via
+ *   `useTaskStore.refreshTasks()`), so chat changes appear instantly.
+ * - Background-polls every 10s while the tab is VISIBLE (skips hidden
+ *   tabs; immediate refetch when the tab becomes visible again).
+ * - Subscribes to the task store so it re-renders automatically on any
+ *   change (including optimistic card moves with rollback on error).
  * - Responsive: 1 column on mobile, 3 columns on md+ screens.
  */
 
@@ -42,10 +47,41 @@ export function KanbanBoard() {
   const isLoading = useTaskStore((state) => state.isLoading);
   const error = useTaskStore((state) => state.error);
   const fetchTasks = useTaskStore((state) => state.fetchTasks);
+  const refreshTrigger = useTaskStore((state) => state.refreshTrigger);
 
   // Load tasks on first mount.
   useEffect(() => {
     void fetchTasks();
+  }, [fetchTasks]);
+
+  // Reactive sync: a completed chat turn bumps refreshTrigger → re-fetch
+  // immediately (covers AI tool mutations and slash-command fast paths).
+  useEffect(() => {
+    if (refreshTrigger > 0) {
+      void fetchTasks();
+    }
+  }, [refreshTrigger, fetchTasks]);
+
+  // Visibility-aware background polling (10s): only polls while the tab is
+  // visible, catches up immediately when it becomes visible again, and is
+  // fully cleaned up on unmount.
+  useEffect(() => {
+    const poll = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchTasks();
+      }
+    };
+    const interval = setInterval(poll, 10_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchTasks();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [fetchTasks]);
 
   // Group tasks by status into the three lanes.

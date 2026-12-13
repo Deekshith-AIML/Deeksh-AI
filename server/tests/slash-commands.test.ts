@@ -1,0 +1,225 @@
+/**
+ * tests/slash-commands.test.ts
+ * ----------------------------
+ * Instant slash-command fast path (Pass 1):
+ *   - `/todo <title> [!high|!medium|!low]` creates a task immediately
+ *   - `/done <title-or-id>` marks the matching OPEN task done
+ *   - neither path touches the LLM (mocked `openai` must stay silent)
+ *   - successful mutations return `tasks_changed: true` so the client
+ *     Kanban board refreshes right after the turn
+ *   - matching is scoped to the verified user (another user's identically
+ *     titled task is never completed)
+ *
+ * Exercised over HTTP (supertest) like chat-isolation.test.ts, since the
+ * fast path lives in the chat controller.
+ */
+
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import request from 'supertest';
+import { randomUUID } from 'node:crypto';
+
+const { openaiCreate } = vi.hoisted(() => ({
+  openaiCreate: vi.fn(),
+}));
+
+vi.mock('openai', () => {
+  class APIConnectionTimeoutError extends Error {}
+  class APIError extends Error {}
+  class FakeOpenAI {
+    chat = { completions: { create: openaiCreate } };
+    static APIConnectionTimeoutError = APIConnectionTimeoutError;
+    static APIError = APIError;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    constructor(_options?: Record<string, unknown>) {}
+  }
+  return { default: FakeOpenAI };
+});
+
+vi.mock('../src/services/supabase.service.js', async () => {
+  const { fakeCreateUserScopedClient } = await import('./helpers/fakeSupabase.js');
+  return {
+    createUserScopedClient: fakeCreateUserScopedClient,
+    createAdminClient: () => {
+      throw new Error('admin client unavailable in tests');
+    },
+  };
+});
+
+import app from '../src/app.js';
+import { parseSlashCommand } from '../src/services/slash-commands.js';
+import {
+  registerUser,
+  resetFakeSupabase,
+  fakeDb,
+} from './helpers/fakeSupabase.js';
+import type { FakeTask } from './helpers/fakeSupabase.js';
+import { assistantReply } from './helpers/geminiMocks.js';
+
+const TOKEN_A = 'headerA.payloadA.signatureA';
+const TOKEN_B = 'headerB.payloadB.signatureB';
+const USER_A = '11111111-1111-4111-8111-111111111111';
+const USER_B = '22222222-2222-4222-8222-222222222222';
+const authA = () => ({ Authorization: `Bearer ${TOKEN_A}` });
+const authB = () => ({ Authorization: `Bearer ${TOKEN_B}` });
+
+function seedTask(userId: string, title: string, status: FakeTask['status'] = 'todo'): FakeTask {
+  const task: FakeTask = {
+    id: randomUUID(),
+    user_id: userId,
+    title,
+    status,
+    priority: 'medium',
+    due_date: null,
+    created_at: new Date().toISOString(),
+  };
+  fakeDb.tasks.push(task);
+  return task;
+}
+
+async function postChat(message: string, headers = authA()) {
+  return request(app).post('/api/chat').set(headers).send({ message });
+}
+
+describe('parseSlashCommand (pure)', () => {
+  it('parses /todo with default medium priority', () => {
+    expect(parseSlashCommand('/todo Buy milk')).toEqual({
+      kind: 'todo',
+      title: 'Buy milk',
+      priority: 'medium',
+    });
+  });
+
+  it('extracts !high / !low priority tokens anywhere in the title', () => {
+    expect(parseSlashCommand('/todo Buy milk !high')).toEqual({
+      kind: 'todo',
+      title: 'Buy milk',
+      priority: 'high',
+    });
+    expect(parseSlashCommand('/todo !low Call mom')).toEqual({
+      kind: 'todo',
+      title: 'Call mom',
+      priority: 'low',
+    });
+  });
+
+  it('parses /done target', () => {
+    expect(parseSlashCommand('/done Buy milk')).toEqual({
+      kind: 'done',
+      target: 'Buy milk',
+    });
+  });
+
+  it('returns null for non-slash messages and unknown commands', () => {
+    expect(parseSlashCommand('create a task')).toBeNull();
+    expect(parseSlashCommand('/unknown thing')).toBeNull();
+    expect(parseSlashCommand('hello /todo later')).toBeNull();
+  });
+});
+
+describe('slash-command fast path (POST /api/chat)', () => {
+  beforeEach(() => {
+    resetFakeSupabase();
+    registerUser(TOKEN_A, USER_A, 'a@example.com');
+    registerUser(TOKEN_B, USER_B, 'b@example.com');
+    openaiCreate.mockReset();
+    openaiCreate.mockResolvedValue(assistantReply('LLM reply'));
+  });
+
+  it('/todo creates a task instantly WITHOUT calling the LLM', async () => {
+    const res = await postChat('/todo Buy milk');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('Buy milk');
+    expect(res.body.tasks_changed).toBe(true);
+    expect(openaiCreate).not.toHaveBeenCalled();
+
+    expect(fakeDb.tasks).toHaveLength(1);
+    expect(fakeDb.tasks[0]!.title).toBe('Buy milk');
+    expect(fakeDb.tasks[0]!.user_id).toBe(USER_A);
+    expect(fakeDb.tasks[0]!.priority).toBe('medium');
+    expect(fakeDb.tasks[0]!.status).toBe('todo');
+  });
+
+  it('/todo honors the !high priority flag', async () => {
+    const res = await postChat('/todo Urgent fix !high');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('high');
+    expect(fakeDb.tasks[0]!.title).toBe('Urgent fix');
+    expect(fakeDb.tasks[0]!.priority).toBe('high');
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('/todo with no title replies with usage and creates nothing', async () => {
+    const res = await postChat('/todo');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toMatch(/usage/i);
+    expect(res.body.tasks_changed).toBe(false);
+    expect(fakeDb.tasks).toHaveLength(0);
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('/done <title> marks the matching open task done', async () => {
+    const task = seedTask(USER_A, 'Call the dentist');
+
+    const res = await postChat('/done Call the dentist');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toMatch(/done/i);
+    expect(res.body.tasks_changed).toBe(true);
+    expect(fakeDb.tasks.find((t) => t.id === task.id)!.status).toBe('done');
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('/done <id> marks the task done', async () => {
+    const task = seedTask(USER_A, 'By id');
+
+    const res = await postChat(`/done ${task.id}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.tasks_changed).toBe(true);
+    expect(fakeDb.tasks.find((t) => t.id === task.id)!.status).toBe('done');
+  });
+
+  it('/done with an unknown title replies not-found and mutates nothing', async () => {
+    seedTask(USER_A, 'Existing');
+
+    const res = await postChat('/done Nope');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('Nope');
+    expect(res.body.tasks_changed).toBe(false);
+    expect(fakeDb.tasks[0]!.status).toBe('todo');
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('/done on an already-done task says so honestly', async () => {
+    const task = seedTask(USER_A, 'Finished', 'done');
+
+    const res = await postChat(`/done ${task.id}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toMatch(/already done/i);
+    expect(res.body.tasks_changed).toBe(false);
+  });
+
+  it('/done is scoped to the verified user (never completes another user\'s task)', async () => {
+    const bTask = seedTask(USER_B, 'Shared title');
+    const aTask = seedTask(USER_A, 'Shared title');
+
+    const res = await postChat('/done Shared title');
+
+    expect(res.status).toBe(200);
+    expect(fakeDb.tasks.find((t) => t.id === aTask.id)!.status).toBe('done');
+    expect(fakeDb.tasks.find((t) => t.id === bTask.id)!.status).toBe('todo');
+  });
+
+  it('non-slash messages still go through the LLM', async () => {
+    const res = await postChat('create a task to buy milk');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('LLM reply');
+    expect(openaiCreate).toHaveBeenCalled();
+  });
+});

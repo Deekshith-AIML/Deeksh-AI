@@ -294,6 +294,12 @@ export interface ChatResponse {
   sources?: DocumentSource[];
   /** True when document chunks were actually supplied to the model. */
   document_context_used?: boolean;
+  /**
+   * True when this turn mutated the user's tasks (slash-command fast path
+   * today; LLM tool turns also refresh the board client-side). The client
+   * uses it to re-fetch the Kanban board immediately after the turn.
+   */
+  tasks_changed?: boolean;
 }
 
 /** Standard error envelope returned by all failing endpoints. */

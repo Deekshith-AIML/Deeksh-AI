@@ -153,3 +153,39 @@ describe('ChatContainer — document citations ([S#])', () => {
     expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
 });
+
+describe('ChatContainer — execution stage badges (Pass 1)', () => {
+  beforeEach(() => {
+    useChatStore.setState({
+      messages: [
+        { id: 'm1', role: 'user', content: 'Create a task' },
+        { id: 'm2', role: 'assistant', content: '', isLoading: true },
+      ],
+      isLoading: true,
+      chatStage: null,
+      error: null,
+    });
+  });
+
+  it.each([
+    ['analyzing', 'Analyzing request…'],
+    ['tools', 'Running tools…'],
+    ['finalizing', 'Finalizing…'],
+  ] as const)('shows the "%s" stage badge', (stage, label) => {
+    useChatStore.setState({ chatStage: stage });
+
+    render(<ChatContainer />);
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it('shows no stage badge when idle (chatStage null)', () => {
+    useChatStore.setState({ chatStage: null, isLoading: false });
+
+    render(<ChatContainer />);
+
+    expect(screen.queryByText('Analyzing request…')).not.toBeInTheDocument();
+    expect(screen.queryByText('Running tools…')).not.toBeInTheDocument();
+    expect(screen.queryByText('Finalizing…')).not.toBeInTheDocument();
+  });
+});

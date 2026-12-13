@@ -9,10 +9,11 @@
  *    user sees a "typing" indicator while the AI provider (Gemini) processes the request.
  * 3. When the backend responds, the temporary bubble is replaced with the
  *    real assistant reply.
- * 4. After a successful response, `useTaskStore.getState().fetchTasks()` and
- *    `useReminderStore.getState().fetchReminders()` are called automatically
- *    so the Kanban board and reminder panel refresh in case the AI created
- *    a task or scheduled a reminder via the `create_task` tool.
+ * 4. After a successful response, `useTaskStore.getState().refreshTasks()`
+ *    bumps the board's refresh trigger (KanbanBoard re-fetches and the
+ *    columns update without a page reload) and
+ *    `useReminderStore.getState().fetchReminders()` refreshes the reminder
+ *    panel — covering both AI tool calls and /todo /done slash commands.
  *
  * SECURITY: the request body carries ONLY `{ message }`. The hard-coded
  * demo `user_id` has been removed — the backend derives identity from the
@@ -37,6 +38,14 @@ interface ChatState {
   messages: ChatMessage[];
   /** True while waiting for the assistant reply. */
   isLoading: boolean;
+  /**
+   * Progressive execution stage shown while a chat turn is in flight:
+   *   analyzing  — request sent, waiting for the model to start
+   *   tools      — model is (likely) running tools / composing the reply
+   *   finalizing — reply received; board refresh + bubble swap in progress
+   * null when idle. ChatContainer renders it as a stage badge.
+   */
+  chatStage: ChatStage | null;
   /** Last error message, if any. */
   error: string | null;
 
@@ -45,6 +54,11 @@ interface ChatState {
   /** Reset the error banner. */
   clearError: () => void;
 }
+
+export type ChatStage = 'analyzing' | 'tools' | 'finalizing';
+
+/** How long to stay on "Analyzing request…" before advancing to tools. */
+const ANALYZING_STAGE_MS = 1500;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -62,6 +76,7 @@ function localId(prefix: string): string {
 export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   isLoading: false,
+  chatStage: null,
   error: null,
 
   sendMessage: async (content: string) => {
@@ -87,8 +102,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((state) => ({
       messages: [...state.messages, userMessage, loadingMessage],
       isLoading: true,
+      chatStage: 'analyzing',
       error: null,
     }));
+
+    // Progressive stage badge: analyzing → tools after a beat (the tools
+    // stage then holds until the reply lands, when we flip to finalizing).
+    const stageTimer = setTimeout(() => {
+      if (get().isLoading && get().chatStage === 'analyzing') {
+        set({ chatStage: 'tools' });
+      }
+    }, ANALYZING_STAGE_MS);
 
     try {
       // 2. POST /chat — identity comes from the bearer token (attached by
@@ -101,7 +125,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         use_documents: selectedDocIds.length > 0 ? true : undefined,
       });
 
-      // 3. Replace the loading bubble with the real assistant reply.
+      // 3. Reply received → finalizing stage while we swap the bubble and
+      //    refresh the board/reminders, then back to idle.
+      clearTimeout(stageTimer);
+      set({ chatStage: 'finalizing' });
       set((state) => ({
         messages: state.messages.map((m) =>
           m.id === loadingMessage.id
@@ -118,26 +145,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
         isLoading: false,
       }));
 
-      // 4. CRUCIAL: refresh the Kanban board AND the reminder panel so any
-      //    task/reminder created by the AI's `create_task` tool appears
-      //    without a manual reload. Each refresh is wrapped in its own
-      //    try/catch so a refresh failure never removes the chat reply.
-      try {
-        await useTaskStore.getState().fetchTasks();
-      } catch {
-        // Non-fatal — the chat reply is already shown.
-      }
+      // 4. CRUCIAL: signal the Kanban board to re-fetch (via the lifted
+      //    refresh trigger) AND refresh the reminder panel so any
+      //    task/reminder created by the AI's `create_task` tool — or a
+      //    /todo /done slash command (`tasks_changed`) — appears without
+      //    a manual reload. The reminder refresh failure is non-fatal;
+      //    the board refetch is driven by the trigger subscription.
+      useTaskStore.getState().refreshTasks();
       try {
         await useReminderStore.getState().fetchReminders();
       } catch {
         // Non-fatal — the chat reply is already shown.
       }
+      set({ chatStage: null });
     } catch (err) {
       // 5. On failure, remove the optimistic loading bubble and surface
       //    the error so the user can retry.
+      clearTimeout(stageTimer);
       set((state) => ({
         messages: state.messages.filter((m) => m.id !== loadingMessage.id),
         isLoading: false,
+        chatStage: null,
         error: err instanceof Error ? err.message : 'Failed to send message',
       }));
     }

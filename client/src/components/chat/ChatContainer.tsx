@@ -4,23 +4,33 @@
  * Scrollable message list.
  * - Auto-scrolls to the newest message whenever the list changes.
  * - Shows a friendly empty state when there are no messages yet.
+ * - While a chat turn is in flight, shows a progressive stage badge
+ *   ("Analyzing request…" → "Running tools…" → "Finalizing…") driven by
+ *   the chat store's `chatStage`.
  */
 
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { MessageSquare } from 'lucide-react';
-import { useChatStore } from '@/store/useChatStore';
+import { Loader2, MessageSquare } from 'lucide-react';
+import { useChatStore, type ChatStage } from '@/store/useChatStore';
 import ChatBubble from './ChatBubble';
+
+const STAGE_LABELS: Record<ChatStage, string> = {
+  analyzing: 'Analyzing request…',
+  tools: 'Running tools…',
+  finalizing: 'Finalizing…',
+};
 
 export function ChatContainer() {
   const messages = useChatStore((state) => state.messages);
+  const chatStage = useChatStore((state) => state.chatStage);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   // Scroll the latest message into view whenever messages update.
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages]);
+  }, [messages, chatStage]);
 
   // Empty state — invite the user to try a natural-language task request.
   if (messages.length === 0) {
@@ -42,6 +52,17 @@ export function ChatContainer() {
       {messages.map((message) => (
         <ChatBubble key={message.id} message={message} />
       ))}
+      {/* Progressive execution stage badge while a turn is in flight. */}
+      {chatStage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-1.5 text-xs font-medium text-slate-500"
+        >
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          <span>{STAGE_LABELS[chatStage]}</span>
+        </div>
+      )}
       {/* Anchor element for auto-scroll. */}
       <div ref={bottomRef} />
     </div>
