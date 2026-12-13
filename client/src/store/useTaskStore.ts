@@ -15,6 +15,7 @@
 
 import { create } from 'zustand';
 import api from '@/lib/api';
+import type { BoardFilter } from '@/lib/taskFilters';
 import type {
   Task,
   TaskStatus,
@@ -41,6 +42,8 @@ interface TaskState {
    * watches it and re-fetches — this is the chat→board sync trigger.
    */
   refreshTrigger: number;
+  /** Active Kanban filter chip (Daily Briefing bar). 'all' = unfiltered. */
+  boardFilter: BoardFilter;
 
   /** Fetch all tasks from the backend and replace local state. */
   fetchTasks: () => Promise<void>;
@@ -58,6 +61,8 @@ interface TaskState {
   updateTaskStatus: (id: string, status: TaskStatus) => Promise<void>;
   /** Delete a task via DELETE /tasks/:id and remove it locally. */
   deleteTask: (id: string) => Promise<boolean>;
+  /** Set the active board filter (clicking the active chip resets to 'all'). */
+  setBoardFilter: (filter: BoardFilter) => void;
   /** Reset the error banner. */
   clearError: () => void;
 }
@@ -71,6 +76,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   isLoading: false,
   error: null,
   refreshTrigger: 0,
+  boardFilter: 'all',
 
   fetchTasks: async () => {
     set({ isLoading: true, error: null });
@@ -153,6 +159,8 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       return false;
     }
   },
+
+  setBoardFilter: (filter) => set({ boardFilter: filter }),
 
   clearError: () => set({ error: null }),
 }));

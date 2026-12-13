@@ -21,6 +21,8 @@ import AuthGate from '@/components/auth/AuthGate';
 import AccountMenu from '@/components/auth/AccountMenu';
 import { useChatStore } from '@/store/useChatStore';
 import MediaPlayerBar from '@/components/MediaPlayerBar';
+import DailyBriefingBar from '@/components/DailyBriefingBar';
+import FocusTimerBanner from '@/components/FocusTimerBanner';
 
 /** Chat error banner shown above the input when a send fails. */
 function ChatErrorBanner() {
@@ -101,6 +103,12 @@ function Dashboard() {
             <ListTodo className="h-5 w-5 text-slate-700" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-slate-900">My Tasks</h2>
           </header>
+
+          {/* Instant daily briefing + filter chips (0 LLM/API calls) */}
+          <DailyBriefingBar />
+
+          {/* Pomodoro focus banner (visible only during a session) */}
+          <FocusTimerBanner />
 
           {/* Board content */}
           <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">

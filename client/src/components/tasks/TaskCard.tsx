@@ -16,9 +16,10 @@
 'use client';
 
 import { format } from 'date-fns';
-import { Clock, ArrowRight, Trash2, Bell } from 'lucide-react';
+import { Clock, ArrowRight, Trash2, Bell, Timer } from 'lucide-react';
 import { useTaskStore } from '@/store/useTaskStore';
 import { useReminderStore } from '@/store/useReminderStore';
+import { useFocusStore } from '@/store/useFocusStore';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import type { Task, TaskStatus, Reminder } from '@/types';
@@ -53,6 +54,7 @@ export function TaskCard({ task }: TaskCardProps) {
   const updateTaskStatus = useTaskStore((state) => state.updateTaskStatus);
   const deleteTask = useTaskStore((state) => state.deleteTask);
   const reminders = useReminderStore((state) => state.reminders);
+  const startFocus = useFocusStore((state) => state.start);
 
   const nextStatus = NEXT_STATUS[task.status];
 
@@ -118,6 +120,19 @@ export function TaskCard({ task }: TaskCardProps) {
 
       {/* Actions */}
       <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+        {/* Pomodoro focus — open tasks only (todo / in_progress). */}
+        {task.status !== 'done' && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="justify-center text-xs font-medium text-slate-600 hover:text-slate-900"
+            onClick={() => startFocus(task)}
+            aria-label={`Focus on task "${task.title}"`}
+          >
+            <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+            Focus
+          </Button>
+        )}
         {nextStatus ? (
           <Button
             variant="ghost"

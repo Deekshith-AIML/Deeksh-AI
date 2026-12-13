@@ -1,0 +1,139 @@
+/**
+ * src/components/DailyBriefingBar.tsx
+ * -----------------------------------
+ * Instant daily briefing strip (Pass 3) rendered above the Kanban board.
+ *
+ * All metrics are computed locally from the already-loaded task +
+ * reminder stores — zero extra API calls, zero LLM calls:
+ *   - Overdue        open tasks past their due date / reminder time
+ *   - Due Today      open tasks scheduled for today (due or reminder)
+ *   - High Priority  open high-priority tasks
+ *   - Completed      done tasks
+ *
+ * The chips (All / Overdue / Today / High Priority) drive the shared
+ * `boardFilter` in the task store, filtering the Kanban cards instantly;
+ * clicking the active chip again resets to All.
+ */
+
+'use client';
+
+import { useMemo } from 'react';
+import { AlertCircle, CalendarClock, CheckCircle2, Flame } from 'lucide-react';
+import { useTaskStore } from '@/store/useTaskStore';
+import { useReminderStore } from '@/store/useReminderStore';
+import {
+  remindersByTask,
+  isOverdue,
+  isDueToday,
+  isHighPriorityOpen,
+  type BoardFilter,
+} from '@/lib/taskFilters';
+import { cn } from '@/lib/utils';
+
+const CHIPS: Array<{ filter: BoardFilter; label: string }> = [
+  { filter: 'all', label: 'All' },
+  { filter: 'overdue', label: 'Overdue' },
+  { filter: 'today', label: 'Today' },
+  { filter: 'high', label: 'High Priority' },
+];
+
+export function DailyBriefingBar() {
+  const tasks = useTaskStore((state) => state.tasks);
+  const reminders = useReminderStore((state) => state.reminders);
+  const boardFilter = useTaskStore((state) => state.boardFilter);
+  const setBoardFilter = useTaskStore((state) => state.setBoardFilter);
+
+  const metrics = useMemo(() => {
+    const now = new Date();
+    const byTask = remindersByTask(reminders);
+    let overdue = 0;
+    let dueToday = 0;
+    let high = 0;
+    let completed = 0;
+    for (const task of tasks) {
+      if (task.status === 'done') {
+        completed += 1;
+        continue;
+      }
+      if (isOverdue(task, byTask, now)) overdue += 1;
+      if (isDueToday(task, byTask, now)) dueToday += 1;
+      if (isHighPriorityOpen(task)) high += 1;
+    }
+    return { overdue, dueToday, high, completed };
+  }, [tasks, reminders]);
+
+  const countFor = (filter: BoardFilter): number | null => {
+    switch (filter) {
+      case 'overdue':
+        return metrics.overdue;
+      case 'today':
+        return metrics.dueToday;
+      case 'high':
+        return metrics.high;
+      default:
+        return null;
+    }
+  };
+
+  const handleChipClick = (filter: BoardFilter) => {
+    // Clicking the active chip again resets to All.
+    setBoardFilter(filter === boardFilter ? 'all' : filter);
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200 bg-white px-4 py-2 sm:px-6">
+      {/* Live metrics (computed locally — see src/lib/taskFilters.ts) */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+          <AlertCircle
+            className={cn('h-3.5 w-3.5', metrics.overdue > 0 ? 'text-red-500' : 'text-slate-400')}
+            aria-hidden="true"
+          />
+          Overdue <span className="font-semibold">{metrics.overdue}</span>
+        </span>
+        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+          <CalendarClock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+          Due Today <span className="font-semibold">{metrics.dueToday}</span>
+        </span>
+        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+          <Flame
+            className={cn('h-3.5 w-3.5', metrics.high > 0 ? 'text-orange-500' : 'text-slate-400')}
+            aria-hidden="true"
+          />
+          High Priority <span className="font-semibold">{metrics.high}</span>
+        </span>
+        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+          Completed <span className="font-semibold">{metrics.completed}</span>
+        </span>
+      </div>
+
+      {/* Filter chips */}
+      <div className="ml-auto flex items-center gap-1.5" role="group" aria-label="Filter tasks">
+        {CHIPS.map((chip) => {
+          const active = boardFilter === chip.filter;
+          const count = countFor(chip.filter);
+          return (
+            <button
+              key={chip.filter}
+              type="button"
+              onClick={() => handleChipClick(chip.filter)}
+              aria-pressed={active}
+              className={cn(
+                'rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
+                active
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900',
+              )}
+            >
+              {chip.label}
+              {count !== null ? ` (${count})` : ''}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default DailyBriefingBar;

@@ -15,9 +15,11 @@
 
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { useTaskStore } from '@/store/useTaskStore';
+import { useReminderStore } from '@/store/useReminderStore';
+import { remindersByTask, matchesBoardFilter } from '@/lib/taskFilters';
 import KanbanColumn from './KanbanColumn';
 import type { Task, TaskStatus } from '@/types';
 
@@ -48,6 +50,8 @@ export function KanbanBoard() {
   const error = useTaskStore((state) => state.error);
   const fetchTasks = useTaskStore((state) => state.fetchTasks);
   const refreshTrigger = useTaskStore((state) => state.refreshTrigger);
+  const boardFilter = useTaskStore((state) => state.boardFilter);
+  const reminders = useReminderStore((state) => state.reminders);
 
   // Load tasks on first mount.
   useEffect(() => {
@@ -84,11 +88,20 @@ export function KanbanBoard() {
     };
   }, [fetchTasks]);
 
-  // Group tasks by status into the three lanes.
+  // Group tasks by status into the three lanes, then apply the briefing
+  // bar's active filter (All / Overdue / Today / High Priority) instantly.
+  const byTask = useMemo(() => remindersByTask(reminders), [reminders]);
+  const visible = useMemo(() => {
+    if (boardFilter === 'all') return tasks;
+    const now = new Date();
+    return tasks.filter((t) => matchesBoardFilter(t, boardFilter, byTask, now));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks, boardFilter, byTask]);
+
   const grouped: Record<TaskStatus, Task[]> = {
-    todo: tasks.filter((t) => t.status === 'todo'),
-    in_progress: tasks.filter((t) => t.status === 'in_progress'),
-    done: tasks.filter((t) => t.status === 'done'),
+    todo: visible.filter((t) => t.status === 'todo'),
+    in_progress: visible.filter((t) => t.status === 'in_progress'),
+    done: visible.filter((t) => t.status === 'done'),
   };
 
   // Initial full-page loading state.
