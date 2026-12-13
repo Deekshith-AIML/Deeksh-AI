@@ -27,7 +27,7 @@ import api from '@/lib/api';
 import { useTaskStore } from './useTaskStore';
 import { useReminderStore } from './useReminderStore';
 import { useDocumentStore } from './useDocumentStore';
-import type { ChatMessage, ChatResponse } from '@/types';
+import type { ChatMessage, ChatResponse, ClientAction } from '@/types';
 
 // ---------------------------------------------------------------------------
 // Store shape
@@ -46,11 +46,18 @@ interface ChatState {
    * null when idle. ChatContainer renders it as a stage badge.
    */
   chatStage: ChatStage | null;
+  /**
+   * The track currently loaded in the MediaPlayerBar (set when a chat
+   * response carries a PLAY_MEDIA client action; null when dismissed/idle).
+   */
+  activeMedia: ClientAction | null;
   /** Last error message, if any. */
   error: string | null;
 
   /** Send a user message, run the AI tool-calling loop, refresh tasks. */
   sendMessage: (content: string) => Promise<void>;
+  /** Dismiss the media player bar. */
+  clearMedia: () => void;
   /** Reset the error banner. */
   clearError: () => void;
 }
@@ -77,6 +84,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   isLoading: false,
   chatStage: null,
+  activeMedia: null,
   error: null,
 
   sendMessage: async (content: string) => {
@@ -145,7 +153,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
         isLoading: false,
       }));
 
-      // 4. CRUCIAL: signal the Kanban board to re-fetch (via the lifted
+      // 4. Media: a PLAY_MEDIA client action (play_media tool or /play)
+      //    loads the track into the mini-player bar immediately.
+      const playAction = data.client_actions?.find((a) => a.type === 'PLAY_MEDIA');
+      if (playAction) {
+        set({ activeMedia: playAction });
+      }
+
+      // 5. CRUCIAL: signal the Kanban board to re-fetch (via the lifted
       //    refresh trigger) AND refresh the reminder panel so any
       //    task/reminder created by the AI's `create_task` tool — or a
       //    /todo /done slash command (`tasks_changed`) — appears without
@@ -159,8 +174,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
       set({ chatStage: null });
     } catch (err) {
-      // 5. On failure, remove the optimistic loading bubble and surface
-      //    the error so the user can retry.
+      // On failure, remove the optimistic loading bubble and surface
+      // the error so the user can retry.
       clearTimeout(stageTimer);
       set((state) => ({
         messages: state.messages.filter((m) => m.id !== loadingMessage.id),
@@ -170,6 +185,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }));
     }
   },
+
+  clearMedia: () => set({ activeMedia: null }),
 
   clearError: () => set({ error: null }),
 }));

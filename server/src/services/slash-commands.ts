@@ -3,27 +3,33 @@
  * --------------------------
  * Instant slash-command fast path for POST /api/chat.
  *
- * Messages starting with `/todo` or `/done` are executed directly against
- * the task service — no LLM round-trip — so they complete in milliseconds
- * even when the AI provider is slow or unavailable:
+ * Messages starting with `/todo`, `/done`, `/search` or `/play` execute
+ * directly (no LLM round-trip), so they complete in milliseconds even
+ * when the AI provider is slow or unavailable:
  *
  *   /todo <title> [!high|!medium|!low]   → create a task (default medium)
  *   /done <title-or-id>                  → mark the matching OPEN task done
+ *   /search <query>                      → zero-cost web search (Tavily/DDG)
+ *   /play <song query>                   → resolve a playable track
  *
  * SECURITY: everything runs under the verified identity. `userId` comes
- * from the auth middleware (never the message text) and both operations go
+ * from the auth middleware (never the message text) and task operations go
  * through `task.service.ts`, which scopes every query by `user_id` + RLS.
  * Title matching happens in JS on rows already scoped to this user, so a
- * `/done` can never complete another user's task.
+ * `/done` can never complete another user's task. Web/media lookups only
+ * ever build public search/watch URLs (see search/media services).
  *
  * The returned reply is a normal `ChatResponse` (plus `tasks_changed: true`
- * on a successful mutation) so the existing save-history + board-refresh
- * flow in the chat controller and the client store applies unchanged.
+ * on a successful task mutation, or a `PLAY_MEDIA` `client_actions` entry
+ * for /play) so the existing save-history + board-refresh flow in the chat
+ * controller and the client store applies unchanged.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ChatResponse, TaskPriority } from '../../../shared/types.js';
 import * as taskService from './task.service.js';
+import { searchWeb } from './search.service.js';
+import { resolveMediaTrack } from './media.service.js';
 
 // ---------------------------------------------------------------------------
 // Parsing (pure — unit-testable without a database)
@@ -31,7 +37,9 @@ import * as taskService from './task.service.js';
 
 export type SlashCommand =
   | { kind: 'todo'; title: string; priority: TaskPriority }
-  | { kind: 'done'; target: string };
+  | { kind: 'done'; target: string }
+  | { kind: 'search'; query: string }
+  | { kind: 'play'; query: string };
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,6 +75,14 @@ export function parseSlashCommand(message: string): SlashCommand | null {
 
   if (command === '/done') {
     return { kind: 'done', target: rest };
+  }
+
+  if (command === '/search') {
+    return { kind: 'search', query: rest };
+  }
+
+  if (command === '/play') {
+    return { kind: 'play', query: rest };
   }
 
   return null;
@@ -113,6 +129,47 @@ export async function executeSlashCommand(
       `Created task "${task.title}" (priority: ${task.priority}).`,
       true,
     );
+  }
+
+  if (command.kind === 'search') {
+    const query = command.query.trim();
+    if (!query) {
+      return slashReply('Usage: /search <query> — e.g. /search latest TypeScript news', false);
+    }
+    const results = await searchWeb(query);
+    if (results.length === 0) {
+      return slashReply(`No web results found for "${query}".`, false);
+    }
+    const lines = results.map(
+      (r, i) => `[S${i + 1}] ${r.title} (${r.url})\n${r.snippet}`,
+    );
+    return slashReply(
+      `Web results for "${query}":\n\n${lines.join('\n\n')}`,
+      false,
+    );
+  }
+
+  if (command.kind === 'play') {
+    const query = command.query.trim();
+    if (!query) {
+      return slashReply('Usage: /play <song or video> — e.g. /play lofi beats to relax', false);
+    }
+    const track = await resolveMediaTrack(query);
+    return {
+      reply: `Playing **${track.title}**`,
+      model: SLASH_MODEL,
+      tasks_changed: false,
+      document_context_used: false,
+      client_actions: [
+        {
+          type: 'PLAY_MEDIA',
+          title: track.title,
+          url: track.url,
+          embedId: track.embedId,
+          platform: track.platform,
+        },
+      ],
+    };
   }
 
   // /done

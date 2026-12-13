@@ -14,7 +14,7 @@
  * fast path lives in the chat controller.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 
@@ -221,5 +221,118 @@ describe('slash-command fast path (POST /api/chat)', () => {
     expect(res.status).toBe(200);
     expect(res.body.reply).toBe('LLM reply');
     expect(openaiCreate).toHaveBeenCalled();
+  });
+});
+
+describe('slash-command fast path: /search and /play (Pass 2)', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    resetFakeSupabase();
+    registerUser(TOKEN_A, USER_A, 'a@example.com');
+    openaiCreate.mockReset();
+    openaiCreate.mockResolvedValue(assistantReply('LLM reply'));
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+    delete process.env.TAVILY_API_KEY;
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('parses /search and /play commands', () => {
+    expect(parseSlashCommand('/search latest ts news')).toEqual({
+      kind: 'search',
+      query: 'latest ts news',
+    });
+    expect(parseSlashCommand('/play lofi beats')).toEqual({
+      kind: 'play',
+      query: 'lofi beats',
+    });
+  });
+
+  it('/search returns [S#]-formatted web results without calling the LLM', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        results: [
+          { title: 'TS 6 Released', url: 'https://example.com/ts6', content: 'Faster builds.' },
+          { title: 'Dev News', url: 'https://example.org/news', content: 'Roadmap out.' },
+        ],
+      }),
+      text: async () => '',
+    });
+
+    const res = await postChat('/search typescript 6 news');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('[S1] TS 6 Released (https://example.com/ts6)');
+    expect(res.body.reply).toContain('Faster builds.');
+    expect(res.body.reply).toContain('[S2] Dev News (https://example.org/news)');
+    expect(res.body.tasks_changed).toBe(false);
+    expect(openaiCreate).not.toHaveBeenCalled();
+    expect(fakeDb.tasks).toHaveLength(0);
+  });
+
+  it('/search with no results replies honestly (both providers empty)', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes('api.tavily.com')) {
+        return { ok: true, status: 200, json: async () => ({ results: [] }), text: async () => '' };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => '<html>no results</html>' };
+    });
+
+    const res = await postChat('/search zzz-no-such-thing');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('No web results found');
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('/play resolves a YouTube track and attaches a PLAY_MEDIA client action', async () => {
+    const html =
+      '<script>var ytInitialData = {"contents":[{"videoRenderer":{"videoId":"dQw4w9WgXcQ","title":{"runs":[{"text":"Real Song Title"}]}}}]};</script>';
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => html,
+      json: async () => ({}),
+    });
+
+    const res = await postChat('/play real song');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('Playing **Real Song Title**');
+    expect(res.body.client_actions).toEqual([
+      {
+        type: 'PLAY_MEDIA',
+        title: 'Real Song Title',
+        url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        embedId: 'dQw4w9WgXcQ',
+        platform: 'youtube',
+      },
+    ]);
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('/play with an unresolvable query still returns a PLAY_MEDIA action (results page, embedId null)', async () => {
+    fetchMock.mockRejectedValue(new Error('network down'));
+
+    const res = await postChat('/play obscure track xyz');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('Playing **obscure track xyz**');
+    expect(res.body.client_actions).toEqual([
+      {
+        type: 'PLAY_MEDIA',
+        title: 'obscure track xyz',
+        url: 'https://www.youtube.com/results?search_query=obscure%20track%20xyz',
+        embedId: null,
+        platform: 'youtube',
+      },
+    ]);
+    expect(openaiCreate).not.toHaveBeenCalled();
   });
 });

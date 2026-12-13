@@ -51,7 +51,9 @@ import { classifyProviderFailure } from './provider-errors.js';
 import * as documentRetrieval from './documents/retrieval.service.js';
 import { getDocumentsConfig } from '../config/documents.config.js';
 import { validateCitations, buildSourceMap } from './documents/citation.service.js';
-import type { ChatResponse, DocumentSource, MessageRole, Task } from '../../../shared/types.js';
+import { searchWeb } from './search.service.js';
+import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
+import type { ChatResponse, ClientAction, DocumentSource, MessageRole, Task } from '../../../shared/types.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -484,6 +486,65 @@ const saveMemoryTool: ChatCompletionTool = {
   },
 };
 
+/**
+ * Tool #4 (Pass 2): zero-cost live web search.
+ *
+ * Executes `searchWeb` (Tavily keyless/keyed, DuckDuckGo fallback, 15-min
+ * cache) and feeds `[S#] Title (URL): snippet` lines back to the model so
+ * answers about current events/prices/news are grounded in real sources.
+ * Read-only and user-agnostic: no database access, no identity involved.
+ */
+const webSearchTool: ChatCompletionTool = {
+  type: 'function',
+  function: {
+    name: 'web_search',
+    description:
+      'Search the live public web for current information (news, prices, releases, recent events — anything beyond your knowledge). Call this whenever the user asks about recent/current facts or explicitly asks you to search. Cite the returned [S#] markers in your reply.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'A short, keyword-style search query (e.g. "TypeScript 6 release date").',
+        },
+      },
+      required: ['query'],
+    },
+  },
+};
+
+/**
+ * Tool #5 (Pass 2): media playback.
+ *
+ * Executes `resolveMediaTrack` and attaches a PLAY_MEDIA client action to
+ * the HTTP response so the web client opens its YouTube mini-player (or a
+ * launch banner) automatically. The model-facing result is a short JSON
+ * confirmation — never raw URLs the user must copy.
+ */
+const playMediaTool: ChatCompletionTool = {
+  type: 'function',
+  function: {
+    name: 'play_media',
+    description:
+      'Play a song or video for the user (e.g. "play some lofi", "put on that song"). Resolves the track server-side and opens the player in the app automatically — just confirm the track title in your reply.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Song/video title or artist to play (e.g. "lofi beats to relax to").',
+        },
+        platform: {
+          type: 'string',
+          enum: ['youtube', 'spotify'],
+          description: 'Playback platform. Defaults to "youtube" (embedded player); use "spotify" only when the user explicitly asks for Spotify.',
+        },
+      },
+      required: ['query'],
+    },
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Tool execution
 // ---------------------------------------------------------------------------
@@ -792,6 +853,91 @@ async function executeSaveMemory(
   }
 }
 
+/** Outcome of one tool execution: model-facing content + optional client action. */
+interface ToolDispatchOutcome {
+  content: string;
+  clientAction?: ClientAction;
+}
+
+/**
+ * Execute a `web_search` tool call. Results are formatted as
+ * `[S#] Title (URL): snippet` lines (the same marker style as document
+ * citations) so the model can reference them when answering.
+ */
+async function executeWebSearch(rawArgs: string): Promise<ToolDispatchOutcome> {
+  let json: unknown;
+  try {
+    json = JSON.parse(rawArgs);
+  } catch {
+    return { content: JSON.stringify({ success: false, error: 'Invalid JSON arguments provided to web_search.' }) };
+  }
+
+  const query = (json as { query?: unknown } | null)?.query;
+  if (typeof query !== 'string' || !query.trim()) {
+    return { content: JSON.stringify({ success: false, error: 'web_search requires a non-empty "query" string.' }) };
+  }
+
+  const results = await searchWeb(query.trim());
+  if (results.length === 0) {
+    return {
+      content: JSON.stringify({
+        success: false,
+        error: `No web results found for "${query.trim()}". Tell the user search returned nothing.`,
+      }),
+    };
+  }
+
+  const lines = results.map(
+    (r, i) => `[S${i + 1}] ${r.title} (${r.url}): ${r.snippet}`,
+  );
+  return {
+    content: JSON.stringify({
+      success: true,
+      query: query.trim(),
+      results: `Web search results:\n${lines.join('\n')}`,
+    }),
+  };
+}
+
+/**
+ * Execute a `play_media` tool call. The PLAY_MEDIA action is attached to
+ * the HTTP response (via ToolDispatchOutcome) so the client opens its
+ * player; the model only gets a short structured confirmation.
+ */
+async function executePlayMedia(rawArgs: string): Promise<ToolDispatchOutcome> {
+  let json: unknown;
+  try {
+    json = JSON.parse(rawArgs);
+  } catch {
+    return { content: JSON.stringify({ success: false, error: 'Invalid JSON arguments provided to play_media.' }) };
+  }
+
+  const args = (json ?? {}) as { query?: unknown; platform?: unknown };
+  if (typeof args.query !== 'string' || !args.query.trim()) {
+    return { content: JSON.stringify({ success: false, error: 'play_media requires a non-empty "query" string.' }) };
+  }
+  const platform: MediaPlatform =
+    args.platform === 'spotify' ? 'spotify' : 'youtube';
+
+  const track = await resolveMediaTrack(args.query.trim(), platform);
+  return {
+    content: JSON.stringify({
+      success: true,
+      title: track.title,
+      platform: track.platform,
+      url: track.url,
+      message: `Now playing "${track.title}" for the user. Confirm briefly in one short sentence.`,
+    }),
+    clientAction: {
+      type: 'PLAY_MEDIA',
+      title: track.title,
+      url: track.url,
+      embedId: track.embedId,
+      platform: track.platform,
+    },
+  };
+}
+
 /** Execute one tool call by name; unknown tools return an honest failure. */
 async function dispatchToolCall(
   client: SupabaseClient,
@@ -799,17 +945,25 @@ async function dispatchToolCall(
   name: string | undefined,
   rawArgs: string,
   opts?: { sourceMessageId?: string | null },
-): Promise<string> {
+): Promise<ToolDispatchOutcome> {
   if (name === 'create_task') {
-    return executeCreateTask(client, userId, rawArgs);
+    return { content: await executeCreateTask(client, userId, rawArgs) };
   }
   if (name === 'update_task') {
-    return executeUpdateTask(client, userId, rawArgs);
+    return { content: await executeUpdateTask(client, userId, rawArgs) };
   }
   if (name === 'save_memory') {
-    return executeSaveMemory(client, userId, rawArgs, opts?.sourceMessageId ?? null);
+    return { content: await executeSaveMemory(client, userId, rawArgs, opts?.sourceMessageId ?? null) };
   }
-  return JSON.stringify({ success: false, error: `Unknown tool: ${name ?? '(missing)'}` });
+  if (name === 'web_search') {
+    return executeWebSearch(rawArgs);
+  }
+  if (name === 'play_media') {
+    return executePlayMedia(rawArgs);
+  }
+  return {
+    content: JSON.stringify({ success: false, error: `Unknown tool: ${name ?? '(missing)'}` }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1518,6 +1672,50 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
       '{"success":true,"task":{"id":"44444444-4444-4444-8444-444444444444","title":"Verify live Resend alert","status":"todo","priority":"medium"},"reminder":{"id":"55555555-5555-4555-8555-555555555555","status":"scheduled"}}',
   } as ChatCompletionMessageParam,
   { role: 'assistant', content: 'Done — I created the task "Verify live Resend alert" and set a reminder for in 1 minute.' },
+  { role: 'user', content: 'What is the latest news about TypeScript?' },
+  {
+    role: 'assistant',
+    content: null,
+    tool_calls: [
+      {
+        id: 'call_demo5',
+        type: 'function',
+        function: {
+          name: 'web_search',
+          arguments: '{"query":"latest TypeScript news"}',
+        },
+      },
+    ],
+  } as ChatCompletionMessageParam,
+  {
+    role: 'tool',
+    tool_call_id: 'call_demo5',
+    content:
+      '{"success":true,"query":"latest TypeScript news","results":"Web search results:\\n[S1] TypeScript 6.0 released (https://example.com/ts6): TypeScript 6.0 ships faster builds and new infer helpers.\\n[S2] Weekly dev news (https://example.com/news): The TypeScript team announced the 6.0 roadmap."}',
+  } as ChatCompletionMessageParam,
+  { role: 'assistant', content: 'TypeScript 6.0 has been released with faster builds and new infer helpers [S1]. The team also published the 6.0 roadmap this week [S2].' },
+  { role: 'user', content: 'Play some lofi beats' },
+  {
+    role: 'assistant',
+    content: null,
+    tool_calls: [
+      {
+        id: 'call_demo6',
+        type: 'function',
+        function: {
+          name: 'play_media',
+          arguments: '{"query":"lofi beats to relax to"}',
+        },
+      },
+    ],
+  } as ChatCompletionMessageParam,
+  {
+    role: 'tool',
+    tool_call_id: 'call_demo6',
+    content:
+      '{"success":true,"title":"lofi hip hop radio - beats to relax/study to","platform":"youtube","message":"Now playing \\"lofi hip hop radio - beats to relax/study to\\" for the user. Confirm briefly in one short sentence."}',
+  } as ChatCompletionMessageParam,
+  { role: 'assistant', content: 'Playing "lofi hip hop radio - beats to relax/study to" now.' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1648,6 +1846,8 @@ export async function chat(
   let finalModel = GEMINI_MODEL;
   let finalUsage: ChatResponse['usage'];
   let toolRoundProvider: 'gemini' | 'ollama' | 'mock' = 'gemini';
+  // Client actions emitted by tools this turn (play_media → mini-player).
+  const clientActions: ClientAction[] = [];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const completion = await createCompletionWithFallback({
@@ -1655,7 +1855,7 @@ export async function chat(
       messages,
       // save_memory is appended as tool #1 so `create_task` keeps its
       // position as tools[0] (asserted by the existing tool suite).
-      tools: [createTaskTool, updateTaskTool, saveMemoryTool],
+      tools: [createTaskTool, updateTaskTool, saveMemoryTool, webSearchTool, playMediaTool],
       tool_choice: 'auto',
       temperature: 0.3,
     });
@@ -1687,17 +1887,20 @@ export async function chat(
 
     const toolCalls = assistantMessage.tool_calls.slice(0, MAX_TOOL_CALLS_PER_ROUND);
     for (const toolCall of toolCalls) {
-      const toolResult = await dispatchToolCall(
+      const outcome = await dispatchToolCall(
         client,
         userId,
         toolCall.function?.name,
         serializeToolArguments(toolCall.function?.arguments),
         { sourceMessageId },
       );
+      if (outcome.clientAction) {
+        clientActions.push(outcome.clientAction);
+      }
       messages.push({
         role: 'tool',
         tool_call_id: toolCall.id,
-        content: toolResult,
+        content: outcome.content,
       } as ChatCompletionMessageParam);
     }
   }
@@ -1743,5 +1946,6 @@ export async function chat(
     usage: finalUsage,
     sources: documentSources.length > 0 ? documentSources : undefined,
     document_context_used: documentContextUsed,
+    client_actions: clientActions.length > 0 ? clientActions : undefined,
   };
 }

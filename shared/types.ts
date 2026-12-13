@@ -300,6 +300,23 @@ export interface ChatResponse {
    * uses it to re-fetch the Kanban board immediately after the turn.
    */
   tasks_changed?: boolean;
+  /**
+   * Client-side actions emitted by tools (e.g. `play_media`). The web
+   * client executes these locally — currently the YouTube mini-player.
+   */
+  client_actions?: ClientAction[];
+}
+
+/** An instruction for the web client to execute locally after a chat turn. */
+export interface ClientAction {
+  type: 'PLAY_MEDIA';
+  /** Track title (real video title, or the query when unresolved). */
+  title: string;
+  /** Canonical watch URL (or platform search URL when embedId is null). */
+  url: string;
+  /** YouTube video id for embedding; null → open `url` in a new tab. */
+  embedId: string | null;
+  platform: 'youtube' | 'spotify';
 }
 
 /** Standard error envelope returned by all failing endpoints. */

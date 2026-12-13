@@ -20,6 +20,7 @@ import KnowledgeBasePanel from '@/components/documents/KnowledgeBasePanel';
 import AuthGate from '@/components/auth/AuthGate';
 import AccountMenu from '@/components/auth/AccountMenu';
 import { useChatStore } from '@/store/useChatStore';
+import MediaPlayerBar from '@/components/MediaPlayerBar';
 
 /** Chat error banner shown above the input when a send fails. */
 function ChatErrorBanner() {
@@ -112,6 +113,9 @@ function Dashboard() {
           </div>
         </section>
       </div>
+
+      {/* Media mini-player (opens on PLAY_MEDIA chat actions) */}
+      <MediaPlayerBar />
     </main>
   );
 }

@@ -8,7 +8,7 @@
  *     `<document_context untrusted="true">`, never in the system prompt,
  *   - the system prompt keeps the document rules (no tool authorization,
  *     no credential requests, refuse when evidence is insufficient),
- *   - only the two fixed tools are offered (document content cannot add one),
+ *   - only the fixed tools are offered (document content cannot add one),
  *   - invented citation markers are dropped from returned sources,
  *   - Gemini → Ollama fallback receives the *same* messages/tools,
  *   - no configured credential is ever placed in the prompt.
@@ -194,12 +194,12 @@ describe('Phase 12 RAG answer path', () => {
     expect(userTurn).toContain(FAKE_SECRET);
     expect(userTurn).toContain('[S1]');
 
-    // All three tools are offered; injection cannot add a tool.
+    // All five fixed tools are offered; injection cannot add a tool.
     const offered = toolNamesOf();
     expect(offered).toContain('create_task');
     expect(offered).toContain('update_task');
     expect(offered).toContain('save_memory');
-    expect(offered).toHaveLength(3);
+    expect(offered).toHaveLength(5);
 
     // The real configured credential is never copied into the prompt.
     const key = process.env.GEMINI_API_KEY ?? '';

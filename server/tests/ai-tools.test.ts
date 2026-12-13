@@ -456,7 +456,7 @@ describe('Gemini provider configuration', () => {
     expect(first.model).toBe(process.env.GEMINI_MODEL);
     expect(first.tool_choice).toBe('auto');
     // Three tools now: create_task (position 0), update_task (position 1) and save_memory (position 2).
-    expect(first.tools).toHaveLength(3);
+    expect(first.tools).toHaveLength(5);
     expect(first.tools[0]!.type).toBe('function');
     expect(first.tools[0]!.function.name).toBe('create_task');
     expect(first.tools[1]!.function.name).toBe('update_task');

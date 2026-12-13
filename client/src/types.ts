@@ -278,6 +278,17 @@ export interface ChatResponse {
   document_context_used?: boolean;
   /** True when the turn mutated tasks (slash-command fast path). */
   tasks_changed?: boolean;
+  /** Client-side actions (e.g. PLAY_MEDIA → mini-player). */
+  client_actions?: ClientAction[];
+}
+
+/** An instruction for the web client to execute locally after a chat turn. */
+export interface ClientAction {
+  type: 'PLAY_MEDIA';
+  title: string;
+  url: string;
+  embedId: string | null;
+  platform: 'youtube' | 'spotify';
 }
 
 /** Standard error envelope returned by failing endpoints. */
