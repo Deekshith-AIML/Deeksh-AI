@@ -214,3 +214,48 @@ describe('DailyBriefingBar — click-to-filter', () => {
     expect(useTaskStore.getState().boardFilter).toBe('all');
   });
 });
+
+describe('DailyBriefingBar — Export Digest', () => {
+  it('downloads a Markdown digest of today\'s work on click', async () => {
+    // Reseed with a task completed TODAY (updated_at = now) for the digest.
+    useTaskStore.setState({
+      tasks: [
+        makeTask({ id: 'd1', title: 'Finished thing', status: 'done', updated_at: iso(now) }),
+        makeTask({ id: 'd2', title: 'Overdue report', due_date: iso(now - DAY_MS) }),
+        makeTask({ id: 'd3', title: 'Urgent launch', priority: 'high', due_date: iso(now + 7 * DAY_MS) }),
+      ],
+      boardFilter: 'all',
+    });
+    useReminderStore.setState({ reminders: [] });
+
+    let capturedBlob: Blob | null = null;
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlob = blob;
+      return 'blob:fake-digest';
+    }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn() as typeof URL.revokeObjectURL;
+    const anchorClick = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+
+    try {
+      render(<DailyBriefingBar />);
+      fireEvent.click(screen.getByRole('button', { name: /Export Digest/ }));
+
+      expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+      expect(capturedBlob).not.toBeNull();
+      const text = await (capturedBlob as unknown as Blob).text();
+      expect(text).toContain('# DEEKSH AI — Daily Digest');
+      expect(text).toContain('## Completed today (1)');
+      expect(text).toContain('- [x] Finished thing');
+      expect(text).toContain('Overdue report');
+      expect(text).toContain('Urgent launch');
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+      anchorClick.mockRestore();
+    }
+  });
+});

@@ -309,6 +309,26 @@ export interface FakeChatMessage {
   created_at: string;
 }
 
+export interface FakeKnowledgeDoc {
+  id: string;
+  user_id: string;
+  title: string;
+  source_type: 'note' | 'file';
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FakeKnowledgeChunk {
+  id: string;
+  doc_id: string;
+  user_id: string;
+  chunk_index: number;
+  content: string;
+  embedding: number[] | null;
+  created_at: string;
+}
+
 interface FakeState {
   /** token → userId for tokens considered VALID by auth.getUser. */
   validTokens: Map<string, string>;
@@ -337,6 +357,8 @@ interface FakeState {
   agentAuditEvents: FakeAgentAuditEvent[];
   chatThreads: FakeChatThread[];
   chatMessages: FakeChatMessage[];
+  knowledgeDocs: FakeKnowledgeDoc[];
+  knowledgeChunks: FakeKnowledgeChunk[];
   /** Monotonic counter for deterministic created_at ordering. */
   seq: number;
   /** Injected DB failures consumed on the next matching operation. */
@@ -373,6 +395,8 @@ const state: FakeState = {
   agentAuditEvents: [],
   chatThreads: [],
   chatMessages: [],
+  knowledgeDocs: [],
+  knowledgeChunks: [],
   seq: 0,
   failures: [],
   concurrentInserts: [],
@@ -531,6 +555,8 @@ export function resetFakeSupabase(): void {
   state.agentAuditEvents = [];
   state.chatThreads = [];
   state.chatMessages = [];
+  state.knowledgeDocs = [];
+  state.knowledgeChunks = [];
   storageObjects.clear();
   storageFailures.length = 0;
   state.seq = 0;
@@ -603,6 +629,12 @@ export const fakeDb = {
   get chat_messages() {
     return state.chatMessages;
   },
+  get knowledge_docs() {
+    return state.knowledgeDocs;
+  },
+  get knowledge_chunks() {
+    return state.knowledgeChunks;
+  },
 };
 
 /** Return the backing array for a supported table (structurally typed). */
@@ -640,6 +672,8 @@ function rowsFor(table: string): Array<Record<string, unknown>> {
   }
   if (table === 'chat_threads') return state.chatThreads as unknown as Array<Record<string, unknown>>;
   if (table === 'chat_messages') return state.chatMessages as unknown as Array<Record<string, unknown>>;
+  if (table === 'knowledge_docs') return state.knowledgeDocs as unknown as Array<Record<string, unknown>>;
+  if (table === 'knowledge_chunks') return state.knowledgeChunks as unknown as Array<Record<string, unknown>>;
   throw new Error(`fakeSupabase: unexpected table "${table}"`);
 }
 
@@ -1018,6 +1052,17 @@ class FakeQuery implements PromiseLike<FakeResult> {
           state.chatThreads = keep as unknown as FakeChatThread[];
         } else if (this.table === 'chat_messages') {
           state.chatMessages = keep as unknown as FakeChatMessage[];
+        } else if (this.table === 'knowledge_docs') {
+          // Emulate ON DELETE CASCADE to knowledge_chunks (migration 0020 FK).
+          const removedDocIds = new Set(
+            rows.filter((r) => this.matches(r)).map((r) => String(r.id)),
+          );
+          state.knowledgeChunks = state.knowledgeChunks.filter(
+            (c) => !removedDocIds.has(c.doc_id),
+          );
+          state.knowledgeDocs = keep as unknown as FakeKnowledgeDoc[];
+        } else if (this.table === 'knowledge_chunks') {
+          state.knowledgeChunks = keep as unknown as FakeKnowledgeChunk[];
         }
         return this.returning ? this.applyTerminal(removed) : { data: null, error: null };
       }
@@ -1317,6 +1362,55 @@ function fakeRpc(
           char_start: c.char_start,
           char_end: c.char_end,
           original_filename: doc?.original_filename ?? '',
+        };
+      })
+      .filter((r) => r.similarity >= threshold)
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, count);
+    return { data: rows, error: null };
+  }
+
+  /**
+   * `match_knowledge_chunks(...)` (migration 0020) — REAL cosine over the
+   * fake's stored 768-d embeddings (test embed mocks craft vectors whose
+   * geometry makes hits deterministic). Ownership filtering is real.
+   */
+  if (fn === 'match_knowledge_chunks') {
+    const userId = String(args.p_user_id ?? '');
+    const threshold = Number(args.match_threshold ?? 0.45);
+    const count = Math.min(Math.max(Number(args.match_count ?? 4), 1), 50);
+    if (!userId) {
+      return { data: null, error: { message: 'p_user_id is required', code: 'PGRST202' } };
+    }
+
+    const queryVec: number[] = Array.isArray(args.query_embedding)
+      ? (args.query_embedding as unknown[]).map(Number)
+      : [];
+    const cosine = (a: number[], b: number[]): number => {
+      if (a.length === 0 || a.length !== b.length) return 0;
+      let dot = 0;
+      let na = 0;
+      let nb = 0;
+      for (let i = 0; i < a.length; i += 1) {
+        dot += a[i]! * b[i]!;
+        na += a[i]! * a[i]!;
+        nb += b[i]! * b[i]!;
+      }
+      const denom = Math.sqrt(na) * Math.sqrt(nb);
+      return denom === 0 ? 0 : dot / denom;
+    };
+
+    const rows = state.knowledgeChunks
+      .filter((c) => c.user_id === userId && Array.isArray(c.embedding))
+      .map((c) => {
+        const doc = state.knowledgeDocs.find((d) => d.id === c.doc_id);
+        return {
+          id: c.id,
+          doc_id: c.doc_id,
+          title: doc?.title ?? '',
+          content: c.content,
+          chunk_index: c.chunk_index,
+          similarity: cosine(queryVec, c.embedding as number[]),
         };
       })
       .filter((r) => r.similarity >= threshold)

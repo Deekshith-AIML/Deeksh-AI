@@ -2017,6 +2017,8 @@ export async function chat(
   options?: {
     documentIds?: string[];
     useDocuments?: boolean;
+    /** Grounded [N#] notes block from the user's knowledge base. */
+    knowledgeContext?: string | null;
     /** Persistent-thread context (controller-resolved); when recentMessages
      *  is provided it replaces the legacy history load. */
     threadId?: string;
@@ -2125,6 +2127,7 @@ export async function chat(
         now: timeString,
         timezone: 'Asia/Kolkata',
         rollingSummary: options?.rollingSummary ?? null,
+        knowledgeContext: options?.knowledgeContext ?? null,
       }),
     },
     ...FEW_SHOT_DEMO,

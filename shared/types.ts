@@ -59,6 +59,8 @@ export interface Task {
   due_date: string | null;
   /** Timestamp of task creation. */
   created_at: string;
+  /** Timestamp of last update (set_updated_at trigger). */
+  updated_at?: string;
 }
 
 /** A row in the `messages` table. */

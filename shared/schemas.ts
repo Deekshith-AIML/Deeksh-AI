@@ -348,6 +348,24 @@ export const emailSendSchema = z.object({
     .max(10000, 'Body must be at most 10000 characters'),
 });
 
+/**
+ * Schema for the knowledge-base ingest endpoint (POST /api/knowledge).
+ * Content is bounded (notes + txt/md files); ingestion never fails on
+ * embedding outages (chunks store NULL embeddings → keyword fallback).
+ */
+export const createKnowledgeDocSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, 'title must be at least 1 character')
+    .max(300, 'title must be at most 300 characters'),
+  content: z
+    .string()
+    .min(1, 'content must be at least 1 character')
+    .max(50000, 'content must be at most 50000 characters'),
+  sourceType: z.enum(['note', 'file']).optional(),
+});
+
 /** Schema for vector search requests. The embedding itself is optional. */
 export const memorySearchSchema = z.object({
   query_embedding: z.array(z.number()).max(4096).optional(),

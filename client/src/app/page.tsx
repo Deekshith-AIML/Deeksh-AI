@@ -17,6 +17,7 @@ import KanbanBoard from '@/components/tasks/KanbanBoard';
 import ReminderPanel from '@/components/reminders/ReminderPanel';
 import MemoryPanel from '@/components/memory/MemoryPanel';
 import KnowledgeBasePanel from '@/components/documents/KnowledgeBasePanel';
+import KnowledgePanel from '@/components/KnowledgePanel';
 import AuthGate from '@/components/auth/AuthGate';
 import AccountMenu from '@/components/auth/AccountMenu';
 import { useChatStore } from '@/store/useChatStore';
@@ -134,6 +135,8 @@ function Dashboard() {
             <ReminderPanel />
             {/* Long-term memory dashboard (Milestone 4). */}
             <MemoryPanel />
+            {/* Personal notes & text files (knowledge base, [N#] grounding). */}
+            <KnowledgePanel />
             <KnowledgeBasePanel />
             <KanbanBoard />
           </div>

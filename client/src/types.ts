@@ -164,6 +164,7 @@ export interface Task {
   priority: TaskPriority;
   due_date: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 /** A row in the `messages` table (server-persisted chat turn). */

@@ -33,6 +33,8 @@ import { searchWeb } from './search.service.js';
 import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
 import { resolveTargetUrl } from './url.service.js';
 import { validateEmailDraft } from './email.service.js';
+import { ingestDocument, listDocuments, type KnowledgeDoc } from './knowledge.service.js';
+import type { Task } from '../../../shared/types.js';
 
 // ---------------------------------------------------------------------------
 // Parsing (pure — unit-testable without a database)
@@ -44,7 +46,9 @@ export type SlashCommand =
   | { kind: 'search'; query: string }
   | { kind: 'play'; query: string; platform: MediaPlatform }
   | { kind: 'open'; target: string }
-  | { kind: 'email'; to: string; subject: string; body: string };
+  | { kind: 'email'; to: string; subject: string; body: string }
+  | { kind: 'note'; title: string; content: string }
+  | { kind: 'digest' };
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -173,6 +177,22 @@ export function parseSlashCommand(message: string): SlashCommand | null {
     return parseEmailCommand(rest);
   }
 
+  if (command === '/note') {
+    const pipeIdx = rest.indexOf('|');
+    if (pipeIdx < 0) {
+      return { kind: 'note', title: rest.trim(), content: '' };
+    }
+    return {
+      kind: 'note',
+      title: rest.slice(0, pipeIdx).trim(),
+      content: rest.slice(pipeIdx + 1).trim(),
+    };
+  }
+
+  if (command === '/digest') {
+    return { kind: 'digest' };
+  }
+
   return null;
 }
 
@@ -189,6 +209,71 @@ function slashReply(reply: string, tasksChanged: boolean): ChatResponse {
     tasks_changed: tasksChanged,
     document_context_used: false,
   };
+}
+
+function isSameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/**
+ * Build the end-of-day Markdown digest from tasks + saved notes.
+ * Mirrored client-side by `client/src/lib/digest.ts` for the
+ * one-click Export button (same section structure).
+ */
+export function buildDigestMarkdown(
+  tasks: Task[],
+  docs: KnowledgeDoc[],
+  now: Date = new Date(),
+): string {
+  const dateLabel = now.toISOString().slice(0, 10);
+  const nowMs = now.getTime();
+
+  const completedToday = tasks.filter(
+    (t) => t.status === 'done' && t.updated_at && isSameDay(new Date(t.updated_at), now),
+  );
+  const inProgress = tasks.filter((t) => t.status === 'in_progress');
+  const overdue = tasks.filter(
+    (t) =>
+      t.status !== 'done' &&
+      t.due_date !== null &&
+      new Date(t.due_date).getTime() < nowMs,
+  );
+  const highPriority = tasks.filter((t) => t.status !== 'done' && t.priority === 'high');
+
+  const section = (heading: string, lines: string[]): string =>
+    `## ${heading} (${lines.length})\n${lines.length ? lines.join('\n') : '- None'}`;
+
+  const lines: string[] = [`# DEEKSH AI — Daily Digest (${dateLabel})`, ''];
+  lines.push(
+    section(
+      'Completed today',
+      completedToday.map((t) => `- [x] ${t.title}`),
+    ),
+    '',
+    section(
+      'In progress',
+      inProgress.map((t) => `- [ ] ${t.title} (priority: ${t.priority})`),
+    ),
+    '',
+    section(
+      'Overdue',
+      overdue.map(
+        (t) => `- [ ] ${t.title} (due ${new Date(t.due_date as string).toISOString().slice(0, 10)})`,
+      ),
+    ),
+    '',
+    section(
+      'High priority',
+      highPriority.map((t) => `- [ ] ${t.title}`),
+    ),
+    '',
+    section(
+      'Saved notes',
+      docs.slice(0, 10).map((d) => `- ${d.title} (${d.source_type})`),
+    ),
+  );
+
+  return lines.join('\n');
 }
 
 /**
@@ -308,6 +393,32 @@ export async function executeSlashCommand(
         },
       ],
     };
+  }
+
+  if (command.kind === 'note') {
+    const title = command.title.trim();
+    const content = command.content.trim();
+    if (!title || !content) {
+      return slashReply('Usage: /note <title> | <content> — e.g. /note Groceries | milk, eggs, bread', false);
+    }
+    try {
+      await ingestDocument(client, userId, { title, content, sourceType: 'note' });
+      return slashReply(`Saved note "**${title}**" to your knowledge base.`, false);
+    } catch (err) {
+      return slashReply(
+        `I couldn't save that note: ${err instanceof Error ? err.message : 'unknown error'}`,
+        false,
+      );
+    }
+  }
+
+  if (command.kind === 'digest') {
+    const [allTasks, docs] = await Promise.all([
+      taskService.listTasks(client, userId),
+      listDocuments(client, userId).catch(() => [] as KnowledgeDoc[]),
+    ]);
+    const markdown = buildDigestMarkdown(allTasks, docs);
+    return slashReply(markdown, false);
   }
 
   // /done

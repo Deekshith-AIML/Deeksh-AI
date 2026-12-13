@@ -26,6 +26,7 @@ import { chatRequestSchema } from '../../../shared/schemas.js';
 import * as aiService from '../services/ai.service.js';
 import * as MemoryService from '../services/memory.service.js';
 import * as contextService from '../services/context.service.js';
+import * as knowledgeService from '../services/knowledge.service.js';
 import {
   parseSlashCommand,
   executeSlashCommand,
@@ -69,17 +70,39 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     }
 
     // 5a. Slash-command fast path: /todo, /done, /search, /play, /open,
-    //     /email (and NL play/open intents) execute instantly without an
-    //     LLM round-trip.
+    //     /email, /note, /digest (and NL play/open intents) execute
+    //     instantly without an LLM round-trip.
     const slash: SlashCommand | null = parseSlashCommand(userMessage);
 
-    // 5b. Otherwise run the OpenAI chat + tool-calling loop, injecting
+    // 5b. Knowledge grounding (LLM turns only): search the user's saved
+    //     notes/docs and inject strong hits as [N#] reference notes into
+    //     the system context. Best-effort — never blocks or breaks chat.
+    let knowledgeContext: string | null = null;
+    if (!slash) {
+      try {
+        const hits = await knowledgeService.searchKnowledge(db, userId, userMessage, 3);
+        const relevant = hits.filter((h) => h.score >= knowledgeService.KNOWLEDGE_SCORE_THRESHOLD);
+        if (relevant.length > 0) {
+          knowledgeContext = relevant
+            .map((h, i) => `[N${i + 1}] ${h.title}: ${h.snippet}`)
+            .join('\n');
+        }
+      } catch (err) {
+        console.warn(
+          '[chat] knowledge search skipped (non-fatal):',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    // 5c. Otherwise run the OpenAI chat + tool-calling loop, injecting
     //     the thread's rolling summary (system context) + recent turns.
     const baseResponse: ChatResponse = slash
       ? await executeSlashCommand(db, userId, slash)
       : await aiService.chat(db, userId, userMessage, messageId ?? null, {
           documentIds: parsed.data.document_ids,
           useDocuments: parsed.data.use_documents,
+          ...(knowledgeContext ? { knowledgeContext } : {}),
           ...(thread && conversationContext
             ? {
                 threadId: thread.id,

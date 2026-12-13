@@ -18,7 +18,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { AlertCircle, CalendarClock, CheckCircle2, Flame } from 'lucide-react';
+import { AlertCircle, CalendarClock, CheckCircle2, Download, Flame } from 'lucide-react';
 import { useTaskStore } from '@/store/useTaskStore';
 import { useReminderStore } from '@/store/useReminderStore';
 import {
@@ -29,6 +29,7 @@ import {
   type BoardFilter,
 } from '@/lib/taskFilters';
 import { cn } from '@/lib/utils';
+import { buildDigestMarkdown, digestFileName } from '@/lib/digest';
 
 const CHIPS: Array<{ filter: BoardFilter; label: string }> = [
   { filter: 'all', label: 'All' },
@@ -78,6 +79,20 @@ export function DailyBriefingBar() {
   const handleChipClick = (filter: BoardFilter) => {
     // Clicking the active chip again resets to All.
     setBoardFilter(filter === boardFilter ? 'all' : filter);
+  };
+
+  /** One-click Markdown export of today's digest ($0, client-only). */
+  const handleExportDigest = () => {
+    const markdown = buildDigestMarkdown(tasks, reminders);
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = digestFileName();
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -131,6 +146,16 @@ export function DailyBriefingBar() {
             </button>
           );
         })}
+
+        {/* One-click digest export */}
+        <button
+          type="button"
+          onClick={handleExportDigest}
+          className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-700"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          Export Digest
+        </button>
       </div>
     </div>
   );
