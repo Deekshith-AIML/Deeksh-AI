@@ -45,9 +45,9 @@ export function AuthGate({ children }: AuthGateProps) {
   // Still resolving the session.
   if (status === 'loading') {
     return (
-      <main className="flex h-dvh w-full flex-col items-center justify-center gap-3 bg-slate-100">
-        <Loader2 className="h-6 w-6 animate-spin text-slate-400" aria-hidden="true" />
-        <p className="text-sm text-slate-500">Checking your session…</p>
+      <main className="flex h-dvh w-full flex-col items-center justify-center gap-3 bg-subtle">
+        <Loader2 className="h-6 w-6 animate-spin text-muted" aria-hidden="true" />
+        <p className="text-sm text-muted">Checking your session…</p>
       </main>
     );
   }
@@ -55,7 +55,7 @@ export function AuthGate({ children }: AuthGateProps) {
   // Signed out (redirect is in flight) or configuration error.
   if (status === 'unauthenticated') {
     return (
-      <main className="flex h-dvh w-full items-center justify-center bg-slate-100 px-4">
+      <main className="flex h-dvh w-full items-center justify-center bg-subtle px-4">
         <div className="max-w-sm rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error ?? 'You need to sign in to continue. Redirecting to the sign-in page…'}
         </div>

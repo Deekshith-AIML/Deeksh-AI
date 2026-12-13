@@ -107,7 +107,7 @@ export function KanbanBoard() {
   // Initial full-page loading state.
   if (isLoading && tasks.length === 0) {
     return (
-      <div className="flex h-full min-h-[320px] items-center justify-center gap-2 text-sm text-slate-400">
+      <div className="flex h-full min-h-[320px] items-center justify-center gap-2 text-sm text-muted">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         Loading tasks…
       </div>
@@ -120,7 +120,7 @@ export function KanbanBoard() {
       {error && (
         <div
           role="alert"
-          className="mb-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+          className="mb-4 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400"
         >
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>

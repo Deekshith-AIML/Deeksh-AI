@@ -178,57 +178,73 @@ export function ChatInput() {
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="flex items-center gap-2 border-t border-slate-200 bg-white p-4"
-    >
-      {/* Voice input — only rendered when the browser supports it. */}
-      {voiceSupported && (
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={toggleListening}
-            disabled={isLoading}
-            aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-            aria-pressed={listening}
-            className={cn(
-              listening && 'animate-pulse bg-red-50 text-red-600 hover:text-red-700',
-            )}
-          >
-            {listening ? (
-              <MicOff className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Mic className="h-4 w-4" aria-hidden="true" />
-            )}
-          </Button>
-          {listening && (
-            <span role="status" className="animate-pulse text-xs font-medium text-red-600">
-              Listening…
-            </span>
-          )}
-        </div>
-      )}
-      <Input
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder="Type a message…"
-        disabled={isLoading}
-        aria-label="Chat message"
-        className="flex-1"
-      />
-      <Button
-        type="submit"
-        size="icon"
-        disabled={!canSend}
-        isLoading={isLoading}
-        aria-label="Send message"
+    <div className="px-3 pb-2 pt-1">
+      <form
+        onSubmit={handleSubmit}
+        className="glass flex items-center gap-2 rounded-2xl border border-line p-2 shadow-elevated transition-shadow focus-within:ring-2 focus-within:ring-accent"
       >
-        <Send className="h-4 w-4" aria-hidden="true" />
-      </Button>
-    </form>
+        {/* Voice input — only rendered when the browser supports it. */}
+        {voiceSupported && (
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={toggleListening}
+              disabled={isLoading}
+              aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+              aria-pressed={listening}
+              className={cn(
+                listening && 'animate-pulse bg-red-500/10 text-red-500 hover:text-red-400',
+              )}
+            >
+              {listening ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </Button>
+            {listening && (
+              <>
+                <span className="flex items-end gap-0.5" aria-hidden="true">
+                  {[0, 1, 2].map((i) => (
+                    <span
+                      key={i}
+                      className="w-0.5 animate-pulse rounded bg-red-500"
+                      style={{ height: `${6 + i * 3}px`, animationDelay: `${i * 0.15}s` }}
+                    />
+                  ))}
+                </span>
+                <span role="status" className="animate-pulse text-xs font-medium text-red-500">
+                  Listening…
+                </span>
+              </>
+            )}
+          </div>
+        )}
+        <Input
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="Type a message…"
+          disabled={isLoading}
+          aria-label="Chat message"
+          className="h-9 flex-1 border-0 bg-transparent shadow-none focus-visible:ring-0"
+        />
+        <Button
+          type="submit"
+          size="icon"
+          disabled={!canSend}
+          isLoading={isLoading}
+          aria-label="Send message"
+        >
+          <Send className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </form>
+      <p className="pt-1 text-center text-[10px] text-muted">
+        Enter to send • / for commands
+      </p>
+    </div>
   );
 }
 

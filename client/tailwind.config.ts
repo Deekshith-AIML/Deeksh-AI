@@ -11,6 +11,7 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: [
+          'var(--font-inter)',
           'Inter',
           'ui-sans-serif',
           'system-ui',
@@ -22,8 +23,31 @@ const config: Config = {
           'Arial',
           'sans-serif',
         ],
+        mono: [
+          'var(--font-jetbrains)',
+          'JetBrains Mono',
+          'ui-monospace',
+          'SFMono-Regular',
+          'Menlo',
+          'Monaco',
+          'Consolas',
+          'monospace',
+        ],
       },
       colors: {
+        // Semantic design tokens driven by CSS variables (see globals.css
+        // [data-theme] blocks): light / dark / midnight.
+        canvas: 'var(--bg-canvas)',
+        surface: 'var(--bg-surface)',
+        elevated: 'var(--bg-elevated)',
+        subtle: 'var(--bg-subtle)',
+        line: 'var(--border-subtle)',
+        linestrong: 'var(--border-strong)',
+        ink: 'var(--text-primary)',
+        ink2: 'var(--text-secondary)',
+        muted: 'var(--text-muted)',
+        accent: 'var(--accent-primary)',
+        accentsoft: 'var(--accent-soft)',
         priority: {
           high: '#ef4444',
           medium: '#eab308',
@@ -34,6 +58,11 @@ const config: Config = {
           in_progress: '#3b82f6',
           done: '#10b981',
         },
+      },
+      boxShadow: {
+        card: '0 1px 3px rgba(15,23,42,0.06), 0 1px 2px rgba(15,23,42,0.04)',
+        elevated: '0 8px 30px rgba(2,6,23,0.12)',
+        glow: '0 0 24px var(--accent-glow)',
       },
       animation: {
         'fade-in': 'fadeIn 0.25s ease-in-out',

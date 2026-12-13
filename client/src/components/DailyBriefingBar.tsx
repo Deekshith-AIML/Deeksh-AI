@@ -96,30 +96,30 @@ export function DailyBriefingBar() {
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200 bg-white px-4 py-2 sm:px-6">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-surface px-4 py-2 sm:px-6">
       {/* Live metrics (computed locally — see src/lib/taskFilters.ts) */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+        <span className="inline-flex items-center gap-1 font-medium text-ink2">
           <AlertCircle
-            className={cn('h-3.5 w-3.5', metrics.overdue > 0 ? 'text-red-500' : 'text-slate-400')}
+            className={cn('h-3.5 w-3.5', metrics.overdue > 0 ? 'text-red-500' : 'text-muted')}
             aria-hidden="true"
           />
-          Overdue <span className="font-semibold">{metrics.overdue}</span>
+          Overdue <span className="font-semibold tabular-nums">{metrics.overdue}</span>
         </span>
-        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-          <CalendarClock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-          Due Today <span className="font-semibold">{metrics.dueToday}</span>
+        <span className="inline-flex items-center gap-1 font-medium text-ink2">
+          <CalendarClock className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+          Due Today <span className="font-semibold tabular-nums">{metrics.dueToday}</span>
         </span>
-        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+        <span className="inline-flex items-center gap-1 font-medium text-ink2">
           <Flame
-            className={cn('h-3.5 w-3.5', metrics.high > 0 ? 'text-orange-500' : 'text-slate-400')}
+            className={cn('h-3.5 w-3.5', metrics.high > 0 ? 'text-orange-500' : 'text-muted')}
             aria-hidden="true"
           />
-          High Priority <span className="font-semibold">{metrics.high}</span>
+          High Priority <span className="font-semibold tabular-nums">{metrics.high}</span>
         </span>
-        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+        <span className="inline-flex items-center gap-1 font-medium text-ink2">
           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
-          Completed <span className="font-semibold">{metrics.completed}</span>
+          Completed <span className="font-semibold tabular-nums">{metrics.completed}</span>
         </span>
       </div>
 
@@ -135,10 +135,10 @@ export function DailyBriefingBar() {
               onClick={() => handleChipClick(chip.filter)}
               aria-pressed={active}
               className={cn(
-                'rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
+                'rounded-full px-2.5 py-1 text-xs font-medium transition-colors tabular-nums',
                 active
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900',
+                  ? 'bg-accent text-white shadow-glow'
+                  : 'bg-subtle text-ink2 hover:bg-elevated hover:text-ink',
               )}
             >
               {chip.label}
@@ -151,7 +151,7 @@ export function DailyBriefingBar() {
         <button
           type="button"
           onClick={handleExportDigest}
-          className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-700"
+          className="inline-flex items-center gap-1.5 rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-white shadow-glow hover:opacity-90"
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           Export Digest

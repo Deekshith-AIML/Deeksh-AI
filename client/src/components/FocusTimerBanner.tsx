@@ -13,7 +13,7 @@
 'use client';
 
 import { CheckCircle2, Pause, Play, RotateCcw, Timer, X } from 'lucide-react';
-import { useFocusStore } from '@/store/useFocusStore';
+import { useFocusStore, POMODORO_SECONDS } from '@/store/useFocusStore';
 import { useTaskStore } from '@/store/useTaskStore';
 
 function formatClock(totalSeconds: number): string {
@@ -44,13 +44,29 @@ export function FocusTimerBanner() {
     <div
       role="region"
       aria-label="Focus timer"
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-200 bg-slate-900 px-4 py-2 text-white sm:px-6"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 bg-slate-900/90 px-4 py-2 text-white backdrop-blur-md sm:px-6"
     >
       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
         <Timer className="h-4 w-4" aria-hidden="true" />
         Focusing
       </span>
       <span className="min-w-0 truncate text-sm font-medium">{title}</span>
+
+      {/* Circular countdown progress ring */}
+      <svg width="36" height="36" viewBox="0 0 36 36" className="-rotate-90 shrink-0" aria-hidden="true">
+        <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,255,255,0.15)" strokeWidth="3" />
+        <circle
+          cx="18"
+          cy="18"
+          r="15"
+          fill="none"
+          stroke="var(--accent-primary)"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray={2 * Math.PI * 15}
+          strokeDashoffset={2 * Math.PI * 15 * (1 - remainingSeconds / POMODORO_SECONDS)}
+        />
+      </svg>
 
       <span
         className="font-mono text-lg font-semibold tabular-nums"

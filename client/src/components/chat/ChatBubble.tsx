@@ -23,9 +23,9 @@ interface ChatBubbleProps {
 function TypingIndicator() {
   return (
     <div className="flex items-center gap-1 py-1" aria-label="Assistant is typing">
-      <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.3s]" />
-      <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:-0.15s]" />
-      <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400" />
+      <span className="h-2 w-2 animate-bounce rounded-full bg-muted [animation-delay:-0.3s]" />
+      <span className="h-2 w-2 animate-bounce rounded-full bg-muted [animation-delay:-0.15s]" />
+      <span className="h-2 w-2 animate-bounce rounded-full bg-muted" />
     </div>
   );
 }
@@ -42,7 +42,7 @@ export function ChatBubble({ message }: ChatBubbleProps) {
     >
       {/* Assistant avatar (left) */}
       {!isUser && (
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-glow">
           <Bot className="h-4 w-4" aria-hidden="true" />
         </div>
       )}
@@ -52,8 +52,8 @@ export function ChatBubble({ message }: ChatBubbleProps) {
         className={cn(
           'max-w-[80%] px-4 py-2.5 text-sm leading-relaxed',
           isUser
-            ? 'rounded-2xl rounded-br-md bg-slate-900 text-white'
-            : 'rounded-2xl rounded-bl-md bg-slate-100 text-slate-900',
+            ? 'rounded-2xl rounded-br-md border border-line bg-accentsoft text-ink'
+            : 'rounded-2xl rounded-bl-md border border-line bg-elevated text-ink shadow-card',
         )}
       >
         {message.isLoading ? (
@@ -69,7 +69,7 @@ export function ChatBubble({ message }: ChatBubbleProps) {
                     href={buildDocumentCitationHref(src)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-300"
+                    className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 text-xs font-medium text-ink2 ring-1 ring-line hover:bg-elevated"
                     title={src.heading ?? undefined}
                   >
                     {src.marker}: {src.filename}
@@ -90,7 +90,7 @@ export function ChatBubble({ message }: ChatBubbleProps) {
 
       {/* User avatar (right) */}
       {isUser && (
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-700">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-subtle text-ink2">
           <User className="h-4 w-4" aria-hidden="true" />
         </div>
       )}

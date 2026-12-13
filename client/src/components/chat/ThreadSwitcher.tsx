@@ -46,7 +46,7 @@ export function ThreadSwitcher() {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-ink2 hover:bg-subtle hover:text-ink"
       >
         <History className="h-3.5 w-3.5" aria-hidden="true" />
         History
@@ -63,10 +63,10 @@ export function ThreadSwitcher() {
           <div
             role="menu"
             aria-label="Past conversations"
-            className="absolute right-0 z-50 mt-1 w-72 max-w-[80vw] rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+            className="absolute right-0 z-50 mt-1 w-72 max-w-[80vw] rounded-xl border border-line bg-elevated py-1 shadow-lg"
           >
             {threads.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-slate-400">No saved conversations yet</p>
+              <p className="px-3 py-2 text-xs text-muted">No saved conversations yet</p>
             ) : (
               threads.map((thread) => {
                 const active = thread.id === threadId;
@@ -76,7 +76,7 @@ export function ThreadSwitcher() {
                     key={thread.id}
                     className={cn(
                       'group flex items-center gap-1 px-2 py-1',
-                      active && 'bg-slate-100',
+                      active && 'bg-accentsoft',
                     )}
                   >
                     <button
@@ -84,12 +84,12 @@ export function ThreadSwitcher() {
                       role="menuitem"
                       onClick={() => handleSwitch(thread.id)}
                       aria-current={active ? 'true' : undefined}
-                      className="min-w-0 flex-1 rounded-md px-1.5 py-1 text-left hover:bg-slate-50"
+                      className="min-w-0 flex-1 rounded-md px-1.5 py-1 text-left hover:bg-subtle"
                     >
-                      <span className="block truncate text-xs font-medium text-slate-800">
+                      <span className="block truncate text-xs font-medium text-ink">
                         {label}
                       </span>
-                      <span className="block text-[11px] text-slate-400">
+                      <span className="block text-[11px] text-muted">
                         {formatDistanceToNow(new Date(thread.updated_at), { addSuffix: true })}
                       </span>
                     </button>

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { BookOpen, FileText, StickyNote, Trash2, Upload } from 'lucide-react';
 import api from '@/lib/api';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 
 interface KnowledgePanelDoc {
   id: string;
@@ -37,7 +38,7 @@ function readFileAsText(file: File): Promise<string> {
 }
 
 const FIELD_CLASS =
-  'w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm text-slate-900 outline-none focus:border-slate-400 focus:bg-white disabled:opacity-60';
+  'w-full rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-sm text-ink outline-none focus:border-slate-400 focus:bg-elevated disabled:opacity-60';
 
 export function KnowledgePanel() {
   const [docs, setDocs] = useState<KnowledgePanelDoc[]>([]);
@@ -59,6 +60,11 @@ export function KnowledgePanel() {
   useEffect(() => {
     void loadDocs();
   }, []);
+
+  // Report the live doc count to the workspace tab badge.
+  useEffect(() => {
+    useWorkspaceStore.getState().setNotesCount(docs.length);
+  }, [docs.length]);
 
   const saveNote = async () => {
     if (!title.trim() || !content.trim() || saving) return;
@@ -118,17 +124,17 @@ export function KnowledgePanel() {
   return (
     <section
       aria-label="Notes and documents"
-      className="mb-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+      className="mb-4 rounded-xl border border-line bg-elevated p-4 shadow-card"
     >
       <div className="flex items-center gap-2">
-        <BookOpen className="h-4 w-4 text-slate-700" aria-hidden="true" />
-        <h3 className="text-sm font-semibold text-slate-900">Notes &amp; Docs</h3>
-        <span className="text-xs text-slate-400">your personal knowledge base</span>
+        <BookOpen className="h-4 w-4 text-ink2" aria-hidden="true" />
+        <h3 className="text-sm font-semibold text-ink">Notes &amp; Docs</h3>
+        <span className="text-xs text-muted">your personal knowledge base</span>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={saving}
-          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-60"
+          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-subtle px-2 py-1 text-xs font-medium text-ink2 hover:bg-slate-200 disabled:opacity-60"
         >
           <Upload className="h-3.5 w-3.5" aria-hidden="true" />
           Upload .txt/.md
@@ -181,17 +187,17 @@ export function KnowledgePanel() {
 
       {/* Saved docs */}
       {docs.length > 0 && (
-        <ul className="mt-3 divide-y divide-slate-100">
+        <ul className="mt-3 divide-y divide-line">
           {docs.map((doc) => (
             <li key={doc.id} className="group flex items-center gap-2 py-2">
               {doc.source_type === 'file' ? (
-                <FileText className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                <FileText className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
               ) : (
-                <StickyNote className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                <StickyNote className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
               )}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-slate-800">{doc.title}</p>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-muted">
                   {doc.chunk_count} chunk{doc.chunk_count === 1 ? '' : 's'} ·{' '}
                   {format(new Date(doc.created_at), 'MMM d, h:mm a')}
                 </p>

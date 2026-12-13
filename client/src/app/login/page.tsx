@@ -16,7 +16,8 @@
 
 import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Bot, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import LogoMark from '@/components/LogoMark';
 import { useAuthStore } from '@/store/useAuthStore';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -78,15 +79,13 @@ function LoginContent() {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-slate-100 px-4 py-10">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <main className="flex min-h-dvh items-center justify-center bg-subtle px-4 py-10">
+      <div className="w-full max-w-sm rounded-2xl border border-line bg-elevated p-6 shadow-sm">
         {/* Brand header */}
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-slate-900 text-white">
-            <Bot className="h-6 w-6" aria-hidden="true" />
-          </div>
-          <h1 className="text-lg font-semibold text-slate-900">TaskMate</h1>
-          <p className="mt-1 text-xs text-slate-500">
+          <LogoMark className="mb-3 h-11 w-11" />
+          <h1 className="text-lg font-semibold tracking-tight text-ink">DEEKSH AI</h1>
+          <p className="mt-1 text-xs text-muted">
             {mode === 'sign-in' ? 'Sign in to your account' : 'Create a new account'}
           </p>
         </div>
@@ -123,7 +122,7 @@ function LoginContent() {
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
-            <label htmlFor="email" className="mb-1 block text-xs font-medium text-slate-600">
+            <label htmlFor="email" className="mb-1 block text-xs font-medium text-ink2">
               Email
             </label>
             <Input
@@ -139,7 +138,7 @@ function LoginContent() {
           </div>
 
           <div>
-            <label htmlFor="password" className="mb-1 block text-xs font-medium text-slate-600">
+            <label htmlFor="password" className="mb-1 block text-xs font-medium text-ink2">
               Password
             </label>
             <Input
@@ -167,11 +166,11 @@ function LoginContent() {
             never requested from this button.
             ------------------------------------------------------------ */}
         <div className="my-4 flex items-center gap-3" aria-hidden="true">
-          <span className="h-px flex-1 bg-slate-200" />
-          <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
+          <span className="h-px flex-1 bg-subtle" />
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted">
             or
           </span>
-          <span className="h-px flex-1 bg-slate-200" />
+          <span className="h-px flex-1 bg-subtle" />
         </div>
 
         <Button
@@ -203,12 +202,12 @@ function LoginContent() {
         </Button>
 
         {/* Mode toggle */}
-        <p className="mt-4 text-center text-xs text-slate-500">
+        <p className="mt-4 text-center text-xs text-muted">
           {mode === 'sign-in' ? 'No account yet?' : 'Already have an account?'}{' '}
           <button
             type="button"
             onClick={() => switchMode(mode === 'sign-in' ? 'sign-up' : 'sign-in')}
-            className="font-medium text-slate-900 underline underline-offset-2 hover:no-underline"
+            className="font-medium text-ink underline underline-offset-2 hover:no-underline"
             disabled={isSubmitting}
           >
             {mode === 'sign-in' ? 'Sign up' : 'Sign in'}
@@ -224,8 +223,8 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-dvh items-center justify-center bg-slate-100">
-          <Loader2 className="h-6 w-6 animate-spin text-slate-400" aria-hidden="true" />
+        <main className="flex min-h-dvh items-center justify-center bg-subtle">
+          <Loader2 className="h-6 w-6 animate-spin text-muted" aria-hidden="true" />
         </main>
       }
     >

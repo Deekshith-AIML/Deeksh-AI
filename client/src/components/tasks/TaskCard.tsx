@@ -42,6 +42,13 @@ const NEXT_LABEL: Record<TaskStatus, string> = {
   done: '',
 };
 
+/** Left priority bar color per priority (high rose, medium amber, low slate). */
+const PRIORITY_BAR: Record<Task['priority'], string> = {
+  high: 'bg-rose-500',
+  medium: 'bg-amber-500',
+  low: 'bg-slate-400',
+};
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -75,10 +82,15 @@ export function TaskCard({ task }: TaskCardProps) {
   };
 
   return (
-    <article className="group rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-shadow duration-150 hover:shadow-md animate-slide-up">
+    <article className="group relative animate-slide-up overflow-hidden rounded-xl border border-line bg-elevated p-3 pl-4 shadow-card transition-all duration-150 hover:-translate-y-0.5 hover:shadow-elevated">
+      {/* Priority color bar */}
+      <span
+        aria-hidden="true"
+        className={`absolute inset-y-0 left-0 w-1 ${PRIORITY_BAR[task.priority]}`}
+      />
       {/* Title + priority badge */}
       <div className="flex items-start justify-between gap-2">
-        <h4 className="text-sm font-medium leading-snug text-slate-900">
+        <h4 className="text-sm font-medium leading-snug text-ink">
           {task.title}
         </h4>
         <Badge variant={task.priority}>{task.priority}</Badge>
@@ -86,9 +98,9 @@ export function TaskCard({ task }: TaskCardProps) {
 
       {/* Due date — a DEADLINE (slate Clock styling) */}
       {task.due_date && (
-        <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
+        <div className="mt-2 flex items-center gap-1.5 text-xs text-muted">
           <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>
+          <span className="tabular-nums">
             {format(new Date(task.due_date), 'MMM d, yyyy · h:mm a')}
           </span>
         </div>
@@ -119,13 +131,13 @@ export function TaskCard({ task }: TaskCardProps) {
         )}
 
       {/* Actions */}
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+      <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-2">
         {/* Pomodoro focus — open tasks only (todo / in_progress). */}
         {task.status !== 'done' && (
           <Button
             variant="ghost"
             size="sm"
-            className="justify-center text-xs font-medium text-slate-600 hover:text-slate-900"
+            className="justify-center text-xs font-medium text-ink2 hover:text-ink"
             onClick={() => startFocus(task)}
             aria-label={`Focus on task "${task.title}"`}
           >
@@ -137,7 +149,7 @@ export function TaskCard({ task }: TaskCardProps) {
           <Button
             variant="ghost"
             size="sm"
-            className="flex-1 justify-center text-xs font-medium text-slate-600 hover:text-slate-900"
+            className="flex-1 justify-center text-xs font-medium text-ink2 hover:text-ink"
             onClick={handleMove}
             aria-label={`Move task "${task.title}" to ${NEXT_STATUS[task.status]}`}
           >
@@ -154,7 +166,7 @@ export function TaskCard({ task }: TaskCardProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 w-7 p-0 text-slate-300 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100"
+          className="h-7 w-7 p-0 text-muted opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
           onClick={handleDelete}
           aria-label={`Delete task "${task.title}"`}
         >

@@ -38,7 +38,7 @@ export function MediaPlayerBar() {
     <div
       role="region"
       aria-label="Media player"
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-slate-700 bg-slate-900 text-white shadow-2xl"
+      className="fixed inset-x-0 bottom-0 z-50 border-t border-white/10 bg-slate-900/90 text-white shadow-2xl backdrop-blur-md"
     >
       <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-6">
         {/* Track title + platform */}
@@ -53,6 +53,17 @@ export function MediaPlayerBar() {
               {canEmbed ? ' · embedded player' : ' · opens externally'}
             </p>
           </div>
+          {canEmbed && (
+            <span className="flex shrink-0 items-end gap-0.5" aria-hidden="true">
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  className="w-0.5 animate-pulse rounded bg-indigo-400"
+                  style={{ height: `${7 + i * 3}px`, animationDelay: `${i * 0.18}s` }}
+                />
+              ))}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 sm:ml-auto">

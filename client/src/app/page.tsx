@@ -10,7 +10,7 @@
 
 'use client';
 
-import { Bot, ListTodo } from 'lucide-react';
+import { ListTodo } from 'lucide-react';
 import ChatContainer from '@/components/chat/ChatContainer';
 import ChatInput from '@/components/chat/ChatInput';
 import KanbanBoard from '@/components/tasks/KanbanBoard';
@@ -21,11 +21,15 @@ import KnowledgePanel from '@/components/KnowledgePanel';
 import AuthGate from '@/components/auth/AuthGate';
 import AccountMenu from '@/components/auth/AccountMenu';
 import { useChatStore } from '@/store/useChatStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import MediaPlayerBar from '@/components/MediaPlayerBar';
 import ActionBanner from '@/components/ActionBanner';
 import CommandPalette from '@/components/CommandPalette';
 import DailyBriefingBar from '@/components/DailyBriefingBar';
 import FocusTimerBanner from '@/components/FocusTimerBanner';
+import LogoMark from '@/components/LogoMark';
+import ThemeSwitcher from '@/components/ThemeSwitcher';
+import WorkspaceTabs from '@/components/WorkspaceTabs';
 
 /** Chat error banner shown above the input when a send fails. */
 function ChatErrorBanner() {
@@ -58,30 +62,36 @@ function ChatErrorBanner() {
  */
 function Dashboard() {
   const setPaletteOpen = useChatStore((state) => state.setPaletteOpen);
+  const workspaceTab = useWorkspaceStore((state) => state.tab);
+
+  const boardTitle =
+    workspaceTab === 'notes'
+      ? 'Notes & Docs'
+      : workspaceTab === 'memory'
+        ? 'Memory'
+        : 'My Tasks';
 
   return (
-    <main className="h-dvh w-full overflow-hidden bg-slate-100">
+    <main className="h-dvh w-full overflow-hidden bg-canvas text-ink">
       <div className="mx-auto flex h-full max-w-7xl flex-col lg:flex-row">
         {/* ------------------------------------------------------------------
             LEFT PANE — AI Chat (~35% width on large screens)
             ------------------------------------------------------------------ */}
         <section
           aria-label="AI chat"
-          className="flex h-[45vh] w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:h-full lg:w-[35%] lg:border-b-0 lg:border-r"
+          className="flex h-[45vh] w-full shrink-0 flex-col border-b border-line bg-surface lg:h-full lg:w-[35%] lg:border-b-0 lg:border-r"
         >
-          {/* Chat header */}
-          <header className="flex items-center gap-3 border-b border-slate-200 px-4 py-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900 text-white">
-              <Bot className="h-5 w-5" aria-hidden="true" />
-            </div>
+          {/* Chat header — DEEKSH AI brand identity */}
+          <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+            <LogoMark className="h-9 w-9 shrink-0" />
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold text-slate-900">
-                TaskMate
+              <h1 className="truncate text-sm font-semibold tracking-tight text-ink">
+                DEEKSH AI
               </h1>
-              <p className="flex items-center gap-1.5 text-xs text-slate-500">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-                AI Assistant
-              </p>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden="true" />
+                Local • $0 Cost
+              </span>
             </div>
             <AccountMenu />
           </header>
@@ -101,45 +111,80 @@ function Dashboard() {
             ------------------------------------------------------------------ */}
         <section
           aria-label="Task board"
-          className="flex min-h-0 flex-1 flex-col bg-slate-50"
+          className="flex min-h-0 flex-1 flex-col bg-canvas"
         >
           {/* Board header */}
-          <header className="flex items-center gap-2 border-b border-slate-200 bg-white px-6 py-3">
-            <ListTodo className="h-5 w-5 text-slate-700" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-slate-900">My Tasks</h2>
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              aria-label="Open command palette"
-              className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-            >
-              <span>Search or command</span>
-              <kbd className="rounded border border-slate-300 bg-white px-1 font-sans text-[10px] font-semibold">
-                Ctrl
-              </kbd>
-              <kbd className="rounded border border-slate-300 bg-white px-1 font-sans text-[10px] font-semibold">
-                K
-              </kbd>
-            </button>
+          <header className="flex items-center gap-2 border-b border-line bg-surface px-4 py-3 sm:px-6">
+            <ListTodo className="h-5 w-5 text-ink2" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-ink">{boardTitle}</h2>
+            <div className="ml-auto flex items-center gap-2">
+              <ThemeSwitcher />
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                aria-label="Open command palette"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-subtle px-2.5 py-1 text-xs text-muted hover:bg-elevated hover:text-ink2"
+              >
+                <span>Search or command</span>
+                <kbd className="rounded border border-linestrong bg-elevated px-1 font-sans text-[10px] font-semibold">
+                  Ctrl
+                </kbd>
+                <kbd className="rounded border border-linestrong bg-elevated px-1 font-sans text-[10px] font-semibold">
+                  K
+                </kbd>
+              </button>
+            </div>
           </header>
 
-          {/* Instant daily briefing + filter chips (0 LLM/API calls) */}
-          <DailyBriefingBar />
+          {/* Segmented workspace dock: Tasks / Notes & Docs / Memory */}
+          <WorkspaceTabs />
 
-          {/* Pomodoro focus banner (visible only during a session) */}
-          <FocusTimerBanner />
+          {workspaceTab === 'tasks' && (
+            <>
+              {/* Instant daily briefing + filter chips (0 LLM/API calls) */}
+              <DailyBriefingBar />
 
-          {/* Board content */}
-          <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
-            {/* Email reminders — kept visually separate from due dates. */}
-            <ReminderPanel />
-            {/* Long-term memory dashboard (Milestone 4). */}
-            <MemoryPanel />
-            {/* Personal notes & text files (knowledge base, [N#] grounding). */}
-            <KnowledgePanel />
-            <KnowledgeBasePanel />
-            <KanbanBoard />
-          </div>
+              {/* Pomodoro focus banner (visible only during a session) */}
+              <FocusTimerBanner />
+
+              {/* Board content */}
+              <div
+                role="tabpanel"
+                id="panel-tasks"
+                aria-labelledby="tab-tasks"
+                className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
+              >
+                {/* Email reminders — kept visually separate from due dates. */}
+                <ReminderPanel />
+                <KanbanBoard />
+              </div>
+            </>
+          )}
+
+          {workspaceTab === 'notes' && (
+            <div
+              role="tabpanel"
+              id="panel-notes"
+              aria-labelledby="tab-notes"
+              className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
+            >
+              {/* Personal notes & text files (knowledge base, [N#] grounding). */}
+              <KnowledgePanel />
+              <KnowledgeBasePanel />
+            </div>
+          )}
+
+          {workspaceTab === 'memory' && (
+            <div
+              role="tabpanel"
+              id="panel-memory"
+              aria-labelledby="tab-memory"
+              className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
+            >
+              {/* Long-term memory dashboard (Milestone 4). */}
+              <MemoryPanel />
+            </div>
+          )}
         </section>
       </div>
 

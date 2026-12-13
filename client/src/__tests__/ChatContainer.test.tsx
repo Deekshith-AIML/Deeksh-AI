@@ -257,3 +257,30 @@ describe('ChatContainer — Export Chat (Markdown download)', () => {
     expect(screen.getByRole('button', { name: /Export Chat/ })).toBeDisabled();
   });
 });
+
+describe('ChatContainer — DEEKSH AI welcome hero', () => {
+  beforeEach(() => {
+    useChatStore.setState({ composerText: '' });
+  });
+
+  it('shows the hero with starter prompt cards on an empty thread', () => {
+    setMessages([]);
+
+    render(<ChatContainer />);
+
+    expect(screen.getByText(/Good (morning|afternoon|evening)/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Add a high-priority task/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Search the web with citations/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Play lo-fi focus music/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Query my saved notes/ })).toBeInTheDocument();
+  });
+
+  it('starter card click pre-fills the composer', () => {
+    setMessages([]);
+
+    render(<ChatContainer />);
+    fireEvent.click(screen.getByRole('button', { name: /Add a high-priority task/ }));
+
+    expect(useChatStore.getState().composerText).toBe('/todo Review the proposal !high');
+  });
+});

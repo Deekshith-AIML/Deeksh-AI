@@ -57,7 +57,7 @@ const CATEGORY_LABELS: Record<MemoryCategory, string> = {
 };
 
 const SENSITIVITY_STYLES: Record<string, string> = {
-  normal: 'bg-slate-100 text-slate-600 ring-slate-200',
+  normal: 'bg-subtle text-ink2 ring-line',
   sensitive: 'bg-amber-100 text-amber-700 ring-amber-200',
   credential: 'bg-red-100 text-red-700 ring-red-200',
 };
@@ -113,11 +113,11 @@ function ToggleRow({
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
+        className="mt-0.5 h-4 w-4 shrink-0 rounded border-linestrong text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
       />
       <span className="min-w-0">
-        <span className="block text-xs font-medium text-slate-800">{label}</span>
-        <span className="block text-[11px] leading-relaxed text-slate-500">{description}</span>
+        <span className="block text-xs font-medium text-ink">{label}</span>
+        <span className="block text-[11px] leading-relaxed text-muted">{description}</span>
       </span>
     </label>
   );
@@ -131,8 +131,8 @@ function SettingsSection() {
   if (!settings) return null;
 
   return (
-    <div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
-      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+    <div className="mb-4 rounded-lg border border-line bg-elevated p-4">
+      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
         Memory consent
       </h3>
       <ToggleRow
@@ -157,7 +157,7 @@ function SettingsSection() {
         onChange={(v) => updateSettings({ include_sensitive_in_chat: v })}
       />
       <div className="mt-2 flex items-center gap-2">
-        <label htmlFor="memory-threshold" className="text-xs font-medium text-slate-800">
+        <label htmlFor="memory-threshold" className="text-xs font-medium text-ink">
           Similarity threshold
         </label>
         <input
@@ -171,7 +171,7 @@ function SettingsSection() {
           onChange={(e) => updateSettings({ similarity_threshold: Number(e.target.value) })}
           className="h-1 flex-1 accent-indigo-600"
         />
-        <span className="w-9 text-right text-xs tabular-nums text-slate-600">
+        <span className="w-9 text-right text-xs tabular-nums text-ink2">
           {settings.similarity_threshold.toFixed(2)}
         </span>
       </div>
@@ -212,9 +212,9 @@ function AddMemoryForm() {
   return (
     <form onSubmit={handleSubmit} className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-xs font-semibold text-slate-700">Remember something</h3>
+        <h3 className="text-xs font-semibold text-ink2">Remember something</h3>
         <button type="button" onClick={() => setOpen(false)} aria-label="Close add memory form">
-          <X className="h-4 w-4 text-slate-400 hover:text-slate-600" aria-hidden="true" />
+          <X className="h-4 w-4 text-muted hover:text-ink2" aria-hidden="true" />
         </button>
       </div>
       <textarea
@@ -223,13 +223,13 @@ function AddMemoryForm() {
         placeholder="e.g. I prefer Python for scripting."
         rows={2}
         maxLength={4000}
-        className="mb-2 w-full resize-none rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+        className="mb-2 w-full resize-none rounded-md border border-linestrong bg-elevated px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
       />
       <div className="flex items-center gap-2">
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value as MemoryCategory)}
-          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+          className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-indigo-500 focus:outline-none"
         >
           {(Object.keys(CATEGORY_LABELS) as MemoryCategory[]).map((c) => (
             <option key={c} value={c}>
@@ -242,7 +242,7 @@ function AddMemoryForm() {
           Save
         </Button>
       </div>
-      <p className="mt-2 text-[11px] text-slate-500">
+      <p className="mt-2 text-[11px] text-muted">
         Credentials and secrets are never stored as memories.
       </p>
     </form>
@@ -283,7 +283,7 @@ function MemoryRow({
   return (
     <li
       className={`rounded-lg border p-3 ${
-        needsReview ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-white'
+        needsReview ? 'border-amber-300 bg-amber-50/40' : 'border-line bg-elevated'
       }`}
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
@@ -297,7 +297,7 @@ function MemoryRow({
         {memory.source_evidence ? (
           <span
             title={`From your message: ${memory.source_evidence}`}
-            className="ml-auto inline-flex items-center gap-1 text-[10px] text-slate-400"
+            className="ml-auto inline-flex items-center gap-1 text-[10px] text-muted"
           >
             <Link2 className="h-3 w-3" aria-hidden="true" />
             sourced
@@ -312,7 +312,7 @@ function MemoryRow({
             onChange={(e) => setDraft(e.target.value)}
             rows={2}
             maxLength={4000}
-            className="flex-1 rounded-md border border-slate-300 px-2 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+            className="flex-1 rounded-md border border-linestrong px-2 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
           />
           <div className="flex flex-col gap-1">
             <Button type="button" variant="default" disabled={isMutating} onClick={saveEdit}>
@@ -325,13 +325,13 @@ function MemoryRow({
         </div>
       ) : (
         <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm text-slate-800">{memory.content}</p>
+          <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm text-ink">{memory.content}</p>
           <div className="flex shrink-0 gap-1">
             <button
               type="button"
               aria-label="Edit memory"
               onClick={() => setEditing(true)}
-              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="rounded p-1 text-muted hover:bg-subtle hover:text-ink2"
             >
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -340,7 +340,7 @@ function MemoryRow({
               aria-label="Delete memory"
               disabled={isMutating}
               onClick={() => deleteMemory(memory.id)}
-              className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+              className="rounded p-1 text-muted hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -349,21 +349,21 @@ function MemoryRow({
       )}
 
       {needsReview && memory.conflict_with ? (
-        <div className="mt-2 rounded-md border border-amber-200 bg-white px-2.5 py-2">
+        <div className="mt-2 rounded-md border border-amber-200 bg-elevated px-2.5 py-2">
           <p className="mb-1 text-[11px] font-semibold text-amber-800">
             This may conflict with an existing memory
           </p>
-          <p className="mb-2 whitespace-pre-wrap rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-700">
+          <p className="mb-2 whitespace-pre-wrap rounded bg-subtle px-2 py-1.5 text-xs text-ink2">
             {conflict ? conflict.content : `Memory ${memory.conflict_with} (not in the current view)`}
           </p>
           {conflict ? (
-            <p className="mb-2 text-[11px] text-slate-500">
+            <p className="mb-2 text-[11px] text-muted">
               Existing since {formatDate(conflict.created_at)}
             </p>
           ) : null}
           {confirming ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-slate-600">
+              <span className="text-[11px] text-ink2">
                 Keep the new statement and mark the older one as superseded?
               </span>
               <Button
@@ -389,7 +389,7 @@ function MemoryRow({
         </div>
       ) : null}
 
-      <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-[10px] text-muted">
         <span className="inline-flex items-center gap-1">
           <Calendar className="h-3 w-3" aria-hidden="true" />
           Created {formatDate(memory.created_at)}
@@ -437,21 +437,21 @@ function FilterBar({
       className="mb-3 flex flex-wrap items-center gap-2"
     >
       <div className="relative min-w-0 flex-1">
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" aria-hidden="true" />
         <input
           type="search"
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder="Search memories…"
           aria-label="Search memories"
-          className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-7 pr-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          className="w-full rounded-md border border-linestrong bg-elevated py-1.5 pl-7 pr-2 text-xs text-ink placeholder:text-muted focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
         />
       </div>
       <select
         value={category}
         onChange={(e) => onCategoryChange(e.target.value)}
         aria-label="Filter by category"
-        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+        className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-indigo-500 focus:outline-none"
       >
         <option value="">All categories</option>
         {(Object.keys(CATEGORY_LABELS) as MemoryCategory[]).map((c) => (
@@ -464,7 +464,7 @@ function FilterBar({
         value={status}
         onChange={(e) => onStatusChange(e.target.value as 'all' | 'active' | 'needs_review')}
         aria-label="Filter by status"
-        className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+        className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-indigo-500 focus:outline-none"
       >
         <option value="all">All statuses</option>
         <option value="active">Active</option>
@@ -522,8 +522,8 @@ export function MemoryPanel() {
     <section aria-label="Long-term memory" className="mb-4">
       <header className="mb-2 flex items-center gap-2">
         <Brain className="h-5 w-5 text-indigo-600" aria-hidden="true" />
-        <h2 className="text-sm font-semibold text-slate-900">Memory</h2>
-        <span className="text-xs text-slate-400">
+        <h2 className="text-sm font-semibold text-ink">Memory</h2>
+        <span className="text-xs text-muted">
           {active.length} active{review.length > 0 ? ` · ${review.length} to review` : ''}
         </span>
       </header>
@@ -568,12 +568,12 @@ export function MemoryPanel() {
       />
 
       {isLoading ? (
-        <div className="flex items-center justify-center gap-2 py-6 text-sm text-slate-500">
+        <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           Loading memories…
         </div>
       ) : memories.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-slate-300 bg-white/60 px-4 py-6 text-center text-xs text-slate-500">
+        <p className="rounded-lg border border-dashed border-linestrong bg-elevated/60 px-4 py-6 text-center text-xs text-muted">
           No memories match. Ask the assistant to remember something, add one above, or clear the filters.
         </p>
       ) : (
@@ -598,7 +598,7 @@ export function MemoryPanel() {
           {active.length > 0 ? (
             <div>
               {review.length > 0 ? (
-                <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
                   Active ({active.length})
                 </h3>
               ) : null}

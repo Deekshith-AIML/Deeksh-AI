@@ -22,6 +22,7 @@ import { CornerDownLeft, Search } from 'lucide-react';
 import { useChatStore } from '@/store/useChatStore';
 import { useTaskStore } from '@/store/useTaskStore';
 import { useFocusStore } from '@/store/useFocusStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { cn } from '@/lib/utils';
 import type { Task } from '@/types';
 
@@ -50,6 +51,7 @@ export function CommandPalette() {
   const switchThread = useChatStore((state) => state.switchThread);
   const startNewThread = useChatStore((state) => state.startNewThread);
   const setComposerText = useChatStore((state) => state.setComposerText);
+  const setTab = useWorkspaceStore((state) => state.setTab);
   const tasks = useTaskStore((state) => state.tasks);
   const startFocus = useFocusStore((state) => state.start);
 
@@ -100,6 +102,9 @@ export function CommandPalette() {
       { id: 'search', label: 'Web Search', hint: '/search', run: prefill('/search ') },
       { id: 'open', label: 'Open Website', hint: '/open', run: prefill('/open ') },
       { id: 'email', label: 'Draft Email', hint: '/email', run: prefill('/email ') },
+      { id: 'tab-tasks', label: 'Go to Tasks', run: () => setTab('tasks') },
+      { id: 'tab-notes', label: 'Go to Notes & Docs', run: () => setTab('notes') },
+      { id: 'tab-memory', label: 'Go to Memory', run: () => setTab('memory') },
     ].filter((a) => matches(a.label) || (a.hint ? matches(a.hint) : false));
 
     const taskItems: PaletteItem[] = tasks
@@ -124,7 +129,7 @@ export function CommandPalette() {
     if (taskItems.length) result.push({ title: 'Open Tasks', items: taskItems });
     if (threadItems.length) result.push({ title: 'Recent Chats', items: threadItems });
     return result;
-  }, [query, tasks, threads, startNewThread, switchThread, startFocus, setComposerText]);
+  }, [query, tasks, threads, startNewThread, switchThread, startFocus, setComposerText, setTab]);
 
   const flatItems = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const clampedIndex =
@@ -167,11 +172,11 @@ export function CommandPalette() {
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+        className="w-full max-w-lg overflow-hidden rounded-2xl border border-line bg-elevated shadow-elevated"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 border-b border-slate-100 px-4">
-          <Search className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+        <div className="flex items-center gap-2 border-b border-line px-4">
+          <Search className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
           <input
             ref={inputRef}
             value={query}
@@ -182,17 +187,17 @@ export function CommandPalette() {
             onKeyDown={handleInputKeyDown}
             placeholder="Search tasks, chats, actions…"
             aria-label="Command search"
-            className="w-full bg-transparent py-3 text-sm text-slate-900 outline-none placeholder:text-slate-400"
+            className="w-full bg-transparent py-3 text-sm text-ink outline-none placeholder:text-muted"
           />
         </div>
 
         <div role="listbox" aria-label="Commands" className="max-h-80 overflow-y-auto py-1">
           {flatItems.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-slate-400">No matching commands</p>
+            <p className="px-4 py-3 text-sm text-muted">No matching commands</p>
           ) : (
             sections.map((section) => (
               <div key={section.title}>
-                <p className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <p className="px-4 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted">
                   {section.title}
                 </p>
                 {section.items.map((item) => {
@@ -209,7 +214,7 @@ export function CommandPalette() {
                       onClick={() => execute(item)}
                       className={cn(
                         'flex w-full items-center gap-2 px-4 py-2 text-left text-sm',
-                        selected ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-50',
+                        selected ? 'bg-accent text-white shadow-glow' : 'text-ink2 hover:bg-subtle',
                       )}
                     >
                       <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -217,7 +222,7 @@ export function CommandPalette() {
                         <span
                           className={cn(
                             'shrink-0 text-[11px]',
-                            selected ? 'text-slate-300' : 'text-slate-400',
+                            selected ? 'text-slate-300' : 'text-muted',
                           )}
                         >
                           {item.hint}
@@ -234,7 +239,7 @@ export function CommandPalette() {
           )}
         </div>
 
-        <div className="flex items-center gap-3 border-t border-slate-100 px-4 py-2 text-[11px] text-slate-400">
+        <div className="flex items-center gap-3 border-t border-line px-4 py-2 text-[11px] text-muted">
           <span>↑↓ navigate</span>
           <span>↵ select</span>
           <span>Esc close</span>

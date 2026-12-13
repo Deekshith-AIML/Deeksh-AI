@@ -24,8 +24,8 @@ interface EmailDraftCardProps {
 type SendStatus = 'idle' | 'sending' | 'sent' | 'error';
 
 const FIELD_CLASS =
-  'w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm text-slate-900 outline-none focus:border-slate-400 focus:bg-white disabled:opacity-60';
-const LABEL_CLASS = 'block text-[11px] font-semibold uppercase tracking-wide text-slate-500';
+  'w-full rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-sm text-ink outline-none focus:border-slate-400 focus:bg-surface disabled:opacity-60';
+const LABEL_CLASS = 'block text-[11px] font-semibold uppercase tracking-wide text-muted';
 
 export function EmailDraftCard({ action }: EmailDraftCardProps) {
   const [to, setTo] = useState(action.to);
@@ -53,8 +53,8 @@ export function EmailDraftCard({ action }: EmailDraftCardProps) {
   };
 
   return (
-    <div className="mt-2 rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-sm">
-      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+    <div className="mt-2 rounded-xl border border-line bg-surface p-3 text-ink shadow-sm">
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-ink2">
         <Mail className="h-3.5 w-3.5" aria-hidden="true" />
         Email draft — review before sending
       </div>
@@ -113,7 +113,7 @@ export function EmailDraftCard({ action }: EmailDraftCardProps) {
               type="button"
               onClick={handleSend}
               disabled={busy}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-glow hover:opacity-90 disabled:opacity-60"
             >
               <Send className="h-3.5 w-3.5" aria-hidden="true" />
               {busy ? 'Sending…' : 'Send Email'}
@@ -122,7 +122,7 @@ export function EmailDraftCard({ action }: EmailDraftCardProps) {
               type="button"
               onClick={() => setDismissed(true)}
               disabled={busy}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-subtle px-3 py-1.5 text-xs font-medium text-ink2 hover:bg-elevated disabled:opacity-60"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
               Cancel

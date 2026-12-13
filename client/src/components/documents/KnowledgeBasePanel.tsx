@@ -24,13 +24,13 @@ import type {
 } from '@/types';
 
 const STATUS_COLORS: Record<DocumentStatus, string> = {
-  uploaded: 'bg-slate-100 text-slate-700',
+  uploaded: 'bg-subtle text-ink2',
   pending: 'bg-amber-100 text-amber-700',
   processing: 'bg-blue-100 text-blue-700',
   ready: 'bg-emerald-100 text-emerald-700',
   failed: 'bg-red-100 text-red-700',
-  deleting: 'bg-slate-200 text-slate-600',
-  deleted: 'bg-slate-200 text-slate-600',
+  deleting: 'bg-subtle text-ink2',
+  deleted: 'bg-subtle text-ink2',
 };
 
 const EXT_ICONS: Record<DocumentExtension, string> = {
@@ -183,10 +183,10 @@ export function KnowledgeBasePanel() {
   };
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <section className="rounded-2xl border border-line bg-elevated p-4 shadow-sm">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-slate-900">Knowledge Base</h2>
-        <label className="cursor-pointer rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800">
+        <h2 className="text-lg font-semibold text-ink">Knowledge Base</h2>
+        <label className="cursor-pointer rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800">
           <Upload className="mr-1.5 inline h-4 w-4" />
           Upload
           <input
@@ -201,14 +201,14 @@ export function KnowledgeBasePanel() {
       </div>
 
       {uploading && (
-        <div className="mb-3 rounded-lg bg-slate-50 p-3">
+        <div className="mb-3 rounded-lg bg-subtle p-3">
           <div className="mb-1 flex items-center justify-between text-sm">
-            <span className="text-slate-600">Uploading…</span>
-            <span className="font-medium text-slate-900">{uploadProgress}%</span>
+            <span className="text-ink2">Uploading…</span>
+            <span className="font-medium text-ink">{uploadProgress}%</span>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+          <div className="h-2 overflow-hidden rounded-full bg-subtle">
             <div
-              className="h-full bg-slate-900 transition-all"
+              className="h-full bg-accent transition-all"
               style={{ width: `${uploadProgress}%` }}
             />
           </div>
@@ -227,7 +227,7 @@ export function KnowledgeBasePanel() {
       {/* Semantic search + list filters */}
       <div className="mb-3 flex flex-wrap gap-2">
         <div className="relative flex-1 min-w-[180px]">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted" />
           <input
             type="text"
             placeholder="Search inside documents…"
@@ -239,14 +239,14 @@ export function KnowledgeBasePanel() {
                 void handleSearch();
               }
             }}
-            className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm focus:border-slate-400 focus:outline-none"
+            className="w-full rounded-lg border border-line py-2 pl-9 pr-3 text-sm focus:border-accent focus:outline-none"
           />
         </div>
         <button
           type="button"
           onClick={() => void handleSearch()}
           disabled={searching}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
         >
           {searching ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -258,7 +258,7 @@ export function KnowledgeBasePanel() {
         <select
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value as DocumentExtension | '')}
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-slate-400 focus:outline-none"
+          className="rounded-lg border border-line px-3 py-2 text-sm focus:border-accent focus:outline-none"
         >
           <option value="">All types</option>
           <option value="pdf">PDF</option>
@@ -268,7 +268,7 @@ export function KnowledgeBasePanel() {
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as DocumentStatus | '')}
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-slate-400 focus:outline-none"
+          className="rounded-lg border border-line px-3 py-2 text-sm focus:border-accent focus:outline-none"
         >
           <option value="">All statuses</option>
           <option value="ready">Ready</option>
@@ -278,7 +278,7 @@ export function KnowledgeBasePanel() {
         <button
           type="button"
           onClick={handleFilter}
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50"
+          className="rounded-lg border border-line px-3 py-2 text-sm hover:bg-subtle"
           title="Apply type/status filters to the document list"
           aria-label="Apply document list filters"
         >
@@ -286,7 +286,7 @@ export function KnowledgeBasePanel() {
         </button>
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
         <span>
           {selectedIds.length > 0
             ? `Searching ${selectedIds.length} selected document${selectedIds.length === 1 ? '' : 's'}`
@@ -296,7 +296,7 @@ export function KnowledgeBasePanel() {
           <button
             type="button"
             onClick={clearSelection}
-            className="font-medium text-slate-700 underline hover:no-underline"
+            className="font-medium text-ink2 underline hover:no-underline"
           >
             Clear selection
           </button>
@@ -305,7 +305,7 @@ export function KnowledgeBasePanel() {
 
       {/* Semantic search states */}
       {searching && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+        <div className="mb-3 flex items-center gap-2 rounded-lg bg-subtle p-3 text-sm text-ink2">
           <Loader2 className="h-4 w-4 animate-spin" />
           Searching your documents…
         </div>
@@ -328,14 +328,14 @@ export function KnowledgeBasePanel() {
       {hasSearched && !searching && !searchError && (
         <div className="mb-4">
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">Search results</h3>
-            <span className="text-xs text-slate-500">
+            <h3 className="text-sm font-semibold text-ink">Search results</h3>
+            <span className="text-xs text-muted">
               {searchResults.length} passage{searchResults.length === 1 ? '' : 's'}
             </span>
           </div>
 
           {groupedResults.length === 0 ? (
-            <div className="rounded-lg border border-slate-100 bg-slate-50 p-4 text-sm text-slate-500">
+            <div className="rounded-lg border border-line bg-subtle p-4 text-sm text-muted">
               No matching passages were found. Try a different question, raise the document
               selection, or wait for processing to finish.
             </div>
@@ -344,33 +344,33 @@ export function KnowledgeBasePanel() {
               {groupedResults.map((group) => (
                 <li
                   key={group.documentId}
-                  className="overflow-hidden rounded-lg border border-slate-200 bg-white"
+                  className="overflow-hidden rounded-lg border border-line bg-elevated"
                 >
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2">
-                    <p className="truncate text-sm font-medium text-slate-900">
+                  <div className="flex items-center justify-between gap-2 border-b border-line bg-subtle px-3 py-2">
+                    <p className="truncate text-sm font-medium text-ink">
                       {group.filename}
                     </p>
-                    <span className="shrink-0 text-xs text-slate-500">
+                    <span className="shrink-0 text-xs text-muted">
                       {group.hits.length} match{group.hits.length === 1 ? '' : 'es'}
                     </span>
                   </div>
-                  <ul className="divide-y divide-slate-100">
+                  <ul className="divide-y divide-line">
                     {group.hits.map((hit) => (
                       <li key={hit.chunk_id} className="p-3">
                         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs text-slate-500">
+                          <span className="text-xs text-muted">
                             {formatLocation(hit)} · {Math.round(hit.similarity * 100)}% match
                           </span>
                           <button
                             type="button"
                             onClick={() => openHit(hit)}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs font-medium text-ink2 hover:bg-subtle"
                           >
                             Open source
                             <ChevronRight className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        <p className="line-clamp-3 whitespace-pre-wrap text-sm text-slate-700">
+                        <p className="line-clamp-3 whitespace-pre-wrap text-sm text-ink2">
                           {hit.preview}
                         </p>
                       </li>
@@ -386,10 +386,10 @@ export function KnowledgeBasePanel() {
       {/* Document list */}
       {loading ? (
         <div className="flex items-center justify-center py-8">
-          <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+          <Loader2 className="h-6 w-6 animate-spin text-muted" />
         </div>
       ) : documents.length === 0 ? (
-        <div className="py-8 text-center text-sm text-slate-500">
+        <div className="py-8 text-center text-sm text-muted">
           No documents yet. Upload a PDF, DOCX, or TXT file to get started.
         </div>
       ) : (
@@ -397,7 +397,7 @@ export function KnowledgeBasePanel() {
           {documents.map((doc) => (
             <li
               key={doc.id}
-              className="flex items-center gap-3 rounded-lg border border-slate-100 p-3 hover:bg-slate-50"
+              className="flex items-center gap-3 rounded-lg border border-line p-3 hover:bg-subtle"
             >
               <input
                 type="checkbox"
@@ -407,7 +407,7 @@ export function KnowledgeBasePanel() {
                   doc.status !== 'ready' ||
                   (!selectedIds.includes(doc.id) && selectedIds.length >= 20)
                 }
-                className="h-4 w-4 shrink-0 rounded border-slate-300 text-slate-900 focus:ring-slate-400 disabled:opacity-40"
+                className="h-4 w-4 shrink-0 rounded border-linestrong text-ink focus:ring-accent disabled:opacity-40"
                 aria-label={`Include ${doc.original_filename} in semantic search`}
                 title={
                   doc.status !== 'ready'
@@ -421,10 +421,10 @@ export function KnowledgeBasePanel() {
                 {EXT_ICONS[doc.extension]}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-slate-900">
+                <p className="truncate text-sm font-medium text-ink">
                   {doc.original_filename}
                 </p>
-                <div className="flex items-center gap-2 text-xs text-slate-500">
+                <div className="flex items-center gap-2 text-xs text-muted">
                   <span>{formatBytes(doc.file_size)}</span>
                   <span>·</span>
                   <span>{doc.chunk_count} chunks</span>
@@ -441,7 +441,7 @@ export function KnowledgeBasePanel() {
                 {doc.status === 'ready' && (
                   <button
                     onClick={() => handleView(doc.id)}
-                    className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                    className="rounded p-1.5 text-muted hover:bg-subtle hover:text-ink2"
                     title="View"
                   >
                     <Eye className="h-4 w-4" />
@@ -470,7 +470,7 @@ export function KnowledgeBasePanel() {
       )}
 
       {documents.length > 0 && (
-        <p className="mt-3 text-xs text-slate-400">
+        <p className="mt-3 text-xs text-muted">
           {documents.length} document{documents.length !== 1 ? 's' : ''} · Select documents in chat to ask questions about them.
         </p>
       )}
