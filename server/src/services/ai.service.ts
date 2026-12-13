@@ -1063,7 +1063,14 @@ export async function createCompletionWithFallback(
   // --- Gemini first (explicit `gemini`, `auto`, or test `mock`). ---
   // Only `auto`/test-`mock` keep the historical fallback to Ollama; an
   // explicit `LLM_PROVIDER=gemini` means exactly that.
-  const allowFallback = choice !== 'gemini';
+  //
+  // NOTE: this must read the RAW flag, not the resolved provider.
+  // `resolveLlmProvider()` collapses `auto` → `'gemini'` outside tests, so
+  // deriving fallback eligibility from the resolved value made a live
+  // `auto` deployment behave like an explicit `gemini` (no fallback) —
+  // the invalid-Gemini-key regression this guard now covers.
+  const rawProvider = (process.env.LLM_PROVIDER ?? 'auto').trim().toLowerCase();
+  const allowFallback = rawProvider === '' || rawProvider === 'auto';
 
   try {
     return await createCompletionWithProvider('gemini', params);

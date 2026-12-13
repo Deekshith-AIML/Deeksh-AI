@@ -207,6 +207,28 @@ describe('createCompletionWithFallback routing (P6)', () => {
     expect(openaiCreate).toHaveBeenCalledTimes(2);
   });
 
+  it('auto in a LIVE env (NODE_ENV=development) still falls back to Ollama on a Gemini 400', async () => {
+    // Regression: resolveLlmProvider() collapses auto → 'gemini' outside
+    // tests, so deriving fallback eligibility from the RESOLVED provider
+    // silently disabled fallback in production — an invalid Gemini key then
+    // surfaced to users as 502 "AI service is currently unavailable" even
+    // though local Ollama was healthy. The fallback decision must come from
+    // the raw LLM_PROVIDER flag.
+    vi.stubEnv('LLM_PROVIDER', 'auto');
+    vi.stubEnv('NODE_ENV', 'development');
+    openaiCreate
+      .mockRejectedValueOnce(
+        Object.assign(new Error('400 status code (no body)'), { status: 400 }),
+      )
+      .mockResolvedValueOnce(assistantReply('local reply'));
+
+    const out = await createCompletionWithFallback(CHAT_PARAMS);
+
+    expect(openaiCreate).toHaveBeenCalledTimes(2);
+    expect(lastUsedProvider).toBe('ollama');
+    expect(out.choices[0]?.message?.content).toBe('local reply');
+  });
+
   it('LLM_PROVIDER=mock outside test performs no provider call at all', async () => {
     vi.stubEnv('LLM_PROVIDER', 'mock');
     vi.stubEnv('NODE_ENV', 'development');
