@@ -1184,14 +1184,18 @@ function serializeToolArguments(args: unknown): string {
 }
 
 /**
- * Slice the first balanced JSON array starting at index `from`, honouring
- * string literals so a `]` inside a string cannot terminate early.
+ * Slice the first balanced JSON value (`[...]` or `{...}`) starting at
+ * index `from`, honouring string literals so brackets inside strings
+ * cannot terminate early. A stack of expected closers also rejects
+ * mismatched brackets (`]` closing a `{`).
  */
-function sliceBalancedJsonArray(text: string, from: number): string | null {
-  let depth = 0;
+function sliceBalancedJson(text: string, from: number): string | null {
+  const open = text[from];
+  if (open !== '[' && open !== '{') return null;
+  const stack: string[] = [open === '[' ? ']' : '}'];
   let inString = false;
   let escaped = false;
-  for (let i = from; i < text.length; i += 1) {
+  for (let i = from + 1; i < text.length; i += 1) {
     const ch = text[i];
     if (inString) {
       if (escaped) escaped = false;
@@ -1204,13 +1208,72 @@ function sliceBalancedJsonArray(text: string, from: number): string | null {
       continue;
     }
     if (ch === '[') {
-      depth += 1;
+      stack.push(']');
       continue;
     }
-    if (ch === ']') {
-      depth -= 1;
-      if (depth === 0) return text.slice(from, i + 1);
+    if (ch === '{') {
+      stack.push('}');
+      continue;
     }
+    if (ch === ']' || ch === '}') {
+      if (ch !== stack[stack.length - 1]) return null;
+      stack.pop();
+      if (stack.length === 0) return text.slice(from, i + 1);
+    }
+  }
+  return null;
+}
+
+/** Tool name of one embedded candidate entry ('' when not tool-shaped). */
+function toolCallNameOf(entry: unknown): string {
+  if (entry === null || typeof entry !== 'object') return '';
+  const e = entry as { name?: unknown; function?: { name?: unknown } };
+  if (typeof e.name === 'string' && e.name.length > 0) return e.name;
+  if (typeof e.function?.name === 'string' && e.function.name.length > 0) return e.function.name;
+  return '';
+}
+
+interface EmbeddedToolCallPayload {
+  entries: Array<Record<string, unknown>>;
+  /** Inclusive start index of the JSON payload in the content. */
+  start: number;
+  /** Exclusive end index of the JSON payload in the content. */
+  end: number;
+}
+
+/**
+ * Find a bare JSON tool-call payload embedded in `content` (no
+ * `[TOOL_CALLS]` marker, no structured `tool_calls`).
+ *
+ * Local models sometimes write `[{"name":"create_task","arguments":{…}}]`
+ * (or a single `{…}` object) straight into the message content. This is
+ * only trusted when EVERY entry of the parsed array/object is
+ * tool-shaped (has a `name` / `function.name`), so ordinary prose,
+ * `[S1]` citation markers, and JSON examples in text are never mistaken
+ * for calls. At most the first few bracket candidates are tried.
+ */
+function findEmbeddedToolCallPayload(content: string): EmbeddedToolCallPayload | null {
+  let tried = 0;
+  for (let i = 0; i < content.length && tried < 10; i += 1) {
+    const ch = content[i];
+    if (ch !== '[' && ch !== '{') continue;
+    tried += 1;
+    const raw = sliceBalancedJson(content, i);
+    if (raw === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const entries = Array.isArray(parsed) ? parsed : [parsed];
+    if (entries.length === 0) continue;
+    if (!entries.every((entry) => toolCallNameOf(entry).length > 0)) continue;
+    return {
+      entries: entries as Array<Record<string, unknown>>,
+      start: i,
+      end: i + raw.length,
+    };
   }
   return null;
 }
@@ -1218,7 +1281,7 @@ function sliceBalancedJsonArray(text: string, from: number): string | null {
 /**
  * Repair non-standard tool calls so they actually dispatch.
  *
- * Local Ollama (`mistral:latest`) exhibits two quirks with the real
+ * Local Ollama (`mistral:latest`) exhibits three quirks with the real
  * TaskMate system prompt + history:
  *   1. It writes `[TOOL_CALLS] [{"name":…,"arguments":{…}}]` into
  *      `content` instead of populating `tool_calls`. Unrepaired, the
@@ -1227,6 +1290,9 @@ function sliceBalancedJsonArray(text: string, from: number): string | null {
  *   2. It populates `tool_calls` but returns `function.arguments` as a
  *      JSON object instead of the required JSON string, which would make
  *      argument parsing fail and the tool call report an error.
+ *   3. It writes a BARE JSON payload (`[{"name":…}]` or a single `{…}`
+ *      object) into `content` with no marker at all. Same failure as
+ *      (1), plus the raw JSON leaks to the user unless stripped.
  *
  * Returns the input message untouched when no repair is needed;
  * otherwise a shallow copy with `tool_calls` normalized and the marker
@@ -1238,7 +1304,15 @@ function repairToolCalls(message: ChatCompletionMessage): ChatCompletionMessage 
   const existing = Array.isArray(message.tool_calls) ? message.tool_calls : [];
   const markerIdx = content === null ? -1 : content.indexOf(TOOL_CALLS_MARKER);
   const argsNeedFix = existing.some((call) => typeof call.function?.arguments !== 'string');
-  if (markerIdx < 0 && !argsNeedFix) return message;
+  // Bare JSON in content (no marker, nothing structured): some models write
+  // the payload straight into `content` — `[{"name":…,"arguments":{…}}]` or a
+  // single `{…}` object. Only trusted when no structured calls exist, and
+  // only when every entry is tool-shaped (see findEmbeddedToolCallPayload).
+  const bare =
+    markerIdx < 0 && existing.length === 0 && content !== null
+      ? findEmbeddedToolCallPayload(content)
+      : null;
+  if (markerIdx < 0 && !argsNeedFix && !bare) return message;
 
   // 1. Normalize whatever structured tool calls the provider did send.
   const toolCalls: ChatCompletionMessageToolCall[] = existing
@@ -1258,7 +1332,7 @@ function repairToolCalls(message: ChatCompletionMessage): ChatCompletionMessage 
     const before = content.slice(0, markerIdx);
     const after = content.slice(markerIdx + TOOL_CALLS_MARKER.length);
     const arrStart = after.indexOf('[');
-    const arrRaw = arrStart >= 0 ? sliceBalancedJsonArray(after, arrStart) : null;
+    const arrRaw = arrStart >= 0 ? sliceBalancedJson(after, arrStart) : null;
     let parsed: unknown = null;
     if (arrRaw !== null) {
       try {
@@ -1305,6 +1379,30 @@ function repairToolCalls(message: ChatCompletionMessage): ChatCompletionMessage 
       // Unparseable payload: at least remove the raw marker token.
       newContent = (before + after).trim() || null;
     }
+  }
+
+  // 3. Recover a bare JSON payload embedded in content (no marker).
+  if (bare && content !== null) {
+    for (const entry of bare.entries) {
+      const name = toolCallNameOf(entry);
+      if (!name) continue;
+      const e = entry as {
+        id?: unknown;
+        arguments?: unknown;
+        function?: { arguments?: unknown };
+      };
+      const args = e.arguments !== undefined ? e.arguments : e.function?.arguments;
+      toolCalls.push({
+        id:
+          typeof e.id === 'string' && e.id.length > 0
+            ? e.id
+            : `call_repaired_${toolCalls.length + 1}`,
+        type: 'function',
+        function: { name, arguments: serializeToolArguments(args) },
+      });
+    }
+    // Strip the raw JSON so it can never leak to the user as the reply.
+    newContent = (content.slice(0, bare.start) + content.slice(bare.end)).trim() || null;
   }
 
   return {
@@ -1398,6 +1496,28 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
       '{"success":true,"task":{"id":"11111111-1111-4111-8111-111111111111","title":"Water the plants","status":"in_progress","priority":"high"}}',
   } as ChatCompletionMessageParam,
   { role: 'assistant', content: 'Done - I updated "Water the plants" to high priority and moved it to in progress.' },
+  { role: 'user', content: 'Create a task called Verify live Resend alert and remind me in 1 minute' },
+  {
+    role: 'assistant',
+    content: null,
+    tool_calls: [
+      {
+        id: 'call_demo4',
+        type: 'function',
+        function: {
+          name: 'create_task',
+          arguments: '{"title":"Verify live Resend alert","reminder_at":"in 1 minute","priority":"medium"}',
+        },
+      },
+    ],
+  } as ChatCompletionMessageParam,
+  {
+    role: 'tool',
+    tool_call_id: 'call_demo4',
+    content:
+      '{"success":true,"task":{"id":"44444444-4444-4444-8444-444444444444","title":"Verify live Resend alert","status":"todo","priority":"medium"},"reminder":{"id":"55555555-5555-4555-8555-555555555555","status":"scheduled"}}',
+  } as ChatCompletionMessageParam,
+  { role: 'assistant', content: 'Done — I created the task "Verify live Resend alert" and set a reminder for in 1 minute.' },
 ];
 
 // ---------------------------------------------------------------------------

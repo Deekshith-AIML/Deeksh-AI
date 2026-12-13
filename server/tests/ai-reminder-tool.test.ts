@@ -143,6 +143,79 @@ describe('create_task tool: reminders (Milestone 2)', () => {
     );
   });
 
+  // --- Regression: "1 minute from now" (structured call) --------------------
+
+  it('accepts the "N minute from now" paraphrase in a structured tool call', async () => {
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          createTaskCall({
+            title: 'Verify live Resend alert',
+            reminder_at: '1 minute from now',
+          }),
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('Reminder set.'));
+
+    await chat(
+      fakeCreateUserScopedClient(TOKEN),
+      USER,
+      'Create a task called Verify live Resend alert and remind me in 1 minute',
+    );
+
+    const result = toolResult();
+    expect(result.success).toBe(true);
+    expect(fakeDb.reminders).toHaveLength(1);
+    // Frozen now 2026-10-23T09:30 IST + 60s = 2026-10-23T04:01:00Z.
+    expect(fakeDb.reminders[0]!.reminder_at).toBe('2026-10-23T04:01:00.000Z');
+  });
+
+  // --- Regression: bare JSON tool call in content (no marker, no tool_calls) -
+
+  it('executes a bare JSON tool-call array found in message content (no [TOOL_CALLS] marker)', async () => {
+    const bareJson =
+      '[{"name":"create_task","arguments":{"title":"Verify live Resend alert",' +
+      '"reminder_at":"1 minute from now","priority":"medium"}}]';
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply(bareJson))
+      .mockResolvedValueOnce(assistantReply('Done — reminder set.'));
+
+    const out = await chat(
+      fakeCreateUserScopedClient(TOKEN),
+      USER,
+      'Create a task called Verify live Resend alert and remind me in 1 minute',
+    );
+
+    const result = toolResult();
+    expect(result.success).toBe(true);
+    expect(result.reminder).toBeTruthy();
+    expect(fakeDb.tasks).toHaveLength(1);
+    expect(fakeDb.tasks[0]!.title).toBe('Verify live Resend alert');
+    expect(fakeDb.reminders).toHaveLength(1);
+    expect(fakeDb.reminders[0]!.reminder_at).toBe('2026-10-23T04:01:00.000Z');
+    // Raw JSON must never leak to the user as the reply.
+    expect(out.reply).not.toContain('create_task');
+    expect(out.reply).not.toContain('[{');
+  });
+
+  it('executes a bare single-object JSON tool call found in message content', async () => {
+    const bareObject =
+      'Some preamble {"name":"create_task","arguments":{"title":"Solo object task",' +
+      '"reminder_at":"in 5 minutes","priority":"low"}}';
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply(bareObject))
+      .mockResolvedValueOnce(assistantReply('Done.'));
+
+    await chat(fakeCreateUserScopedClient(TOKEN), USER, 'create a solo object task, remind me in 5 minutes');
+
+    const result = toolResult();
+    expect(result.success).toBe(true);
+    expect(fakeDb.tasks).toHaveLength(1);
+    expect(fakeDb.tasks[0]!.title).toBe('Solo object task');
+    expect(fakeDb.reminders).toHaveLength(1);
+    expect(fakeDb.reminders[0]!.reminder_at).toBe('2026-10-23T04:05:00.000Z');
+  });
+
   // --- Scenario: no reminder requested -> no reminder created ---------------
 
   it('does not create any reminder when the user only asks for a task', async () => {

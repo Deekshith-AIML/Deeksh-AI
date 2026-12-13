@@ -118,6 +118,46 @@ describe('reminder time resolution (Milestone 2)', () => {
     if (r.ok) expect(r.date.toISOString()).toBe('2026-10-23T04:30:00.000Z');
   });
 
+  // --- Regression: relative-duration phrasings from local models -----------
+  // "in 1 minute" is what the user said; local Ollama paraphrased it into
+  // "1 minute from now" before calling create_task, which the resolver
+  // rejected as unparseable ("couldn't understand the reminder time").
+  it('resolves "in 1 minute" to now + 60s', () => {
+    const r = resolveFutureReminderTime('in 1 minute');
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.iso).toBe('2026-10-23T04:01:00.000Z'); // 04:00Z + 1m
+  });
+
+  it('resolves "1 minute from now" (model paraphrase) to now + 60s', () => {
+    const r = resolveFutureReminderTime('1 minute from now');
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.iso).toBe('2026-10-23T04:01:00.000Z');
+  });
+
+  it('resolves "in 5 minutes" to now + 5m', () => {
+    const r = resolveFutureReminderTime('in 5 minutes');
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.iso).toBe('2026-10-23T04:05:00.000Z');
+  });
+
+  it('resolves "5 minutes from now" to now + 5m', () => {
+    const r = resolveFutureReminderTime('5 minutes from now');
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.iso).toBe('2026-10-23T04:05:00.000Z');
+  });
+
+  it('resolves second-based durations ("in 45 seconds")', () => {
+    const r = resolveReminderTime('in 45 seconds');
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.date.toISOString()).toBe('2026-10-23T04:00:45.000Z');
+  });
+
+  it('still rejects inverted past phrases ("1 minute ago")', () => {
+    const r = resolveFutureReminderTime('1 minute ago');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe('invalid');
+  });
+
   it('uses Asia/Kolkata as the configured timezone', () => {
     expect(DEFAULT_TIMEZONE).toBe('Asia/Kolkata');
     expect(IST_OFFSET_MS).toBe(5.5 * 60 * 60 * 1000);

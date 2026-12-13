@@ -229,7 +229,8 @@ function formatIst(d: Date): string {
  * Resolve a reminder timestamp deterministically on the backend.
  *
  * Accepted inputs (Asia/Kolkata unless an explicit offset is given):
- *   - Durations:            "in 2 hours", "after 30 minutes", "in two hours"
+ *   - Durations:            "in 2 hours", "after 30 minutes", "in two hours",
+ *                           "5 minutes from now", "in 45 seconds"
  *   - Relative days:        "tomorrow", "tomorrow at 9 AM",
  *                           "today at 18:00", "day after tomorrow at 7pm",
  *                           "next monday at 8 am", "friday at 18:30",
@@ -261,11 +262,16 @@ export function resolveReminderTime(input: string): ReminderResolution {
 
   const now = activeClock.now();
 
-  // 1) Durations: "in 2 hours" / "after 30 minutes".
+  // 1) Durations: "in 2 hours" / "after 30 minutes" / "5 minutes from now".
+  //
+  // All three phrasings must resolve — local models paraphrase
+  // "in 1 minute" into "1 minute from now" before calling the tool; an
+  // unhandled phrasing rejects an otherwise-valid reminder with
+  // "Could not understand the reminder time ...".
   const dur =
-    /^(?:in|after)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(minutes?|mins?|hours?|hrs?)$/i.exec(
+    /^(?:in\s+|after\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(minutes?|mins?|hours?|hrs?|seconds?|secs?)(?:\s+from\s+now)?$/i.exec(
       raw,
-    );
+    ) ?? null;
   if (dur) {
     const amountWord = dur[1]!.toLowerCase();
     const amount = /^\d+$/.test(amountWord)
@@ -274,8 +280,14 @@ export function resolveReminderTime(input: string): ReminderResolution {
     if (amount === undefined || amount <= 0) {
       return reminderFail('invalid', `Could not understand the duration "${raw}".`);
     }
-    const isHours = /^hour|^hr/i.test(dur[2]!);
-    const ms = amount * (isHours ? 60 : 1) * 60_000;
+    const unit = dur[2]!.toLowerCase();
+    const ms =
+      amount *
+      (unit.startsWith('hour') || unit.startsWith('hr')
+        ? 60 * 60_000
+        : unit.startsWith('sec')
+          ? 1_000
+          : 60_000);
     return { ok: true, date: new Date(now.getTime() + ms) };
   }
 
