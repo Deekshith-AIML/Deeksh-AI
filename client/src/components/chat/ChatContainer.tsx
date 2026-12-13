@@ -16,10 +16,12 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { Loader2, MessageSquare, Plus } from 'lucide-react';
+import { Download, Loader2, MessageSquare, Plus } from 'lucide-react';
 import { useChatStore, type ChatStage } from '@/store/useChatStore';
 import ChatBubble from './ChatBubble';
 import ThreadSwitcher from './ThreadSwitcher';
+import { buildDocumentCitationHref } from '../../../../shared/citation-link';
+import type { ChatMessage } from '@/types';
 
 const STAGE_LABELS: Record<ChatStage, string> = {
   analyzing: 'Analyzing request…',
@@ -27,9 +29,48 @@ const STAGE_LABELS: Record<ChatStage, string> = {
   finalizing: 'Finalizing…',
 };
 
+function dateLabelOf(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Format the active thread as a clean Markdown transcript for export:
+ * title header, You/DEEKSH AI turns with timestamps, and document
+ * source links ([S#]) when present ([N#] citations live in the text).
+ */
+export function buildChatExportMarkdown(
+  messages: ChatMessage[],
+  title: string | null,
+  now: Date = new Date(),
+): string {
+  const lines: string[] = [
+    `# ${title?.trim() ? title : 'DEEKSH AI Chat'}`,
+    '',
+    `Exported: ${dateLabelOf(now)}`,
+    '',
+  ];
+
+  for (const m of messages) {
+    const who = m.role === 'user' ? 'You' : 'DEEKSH AI';
+    const when = m.created_at ? new Date(m.created_at).toLocaleString() : '';
+    lines.push(`## ${who}${when ? ` — ${when}` : ''}`, '', m.content ?? '', '');
+    if (m.sources && m.sources.length > 0) {
+      const links = m.sources
+        .map((s) => `[${s.marker}](${buildDocumentCitationHref(s)})`)
+        .join(' · ');
+      lines.push(`Sources: ${links}`, '');
+    }
+  }
+
+  return lines.join('\n');
+}
+
 export function ChatContainer() {
   const messages = useChatStore((state) => state.messages);
   const chatStage = useChatStore((state) => state.chatStage);
+  const threads = useChatStore((state) => state.threads);
+  const threadId = useChatStore((state) => state.threadId);
   const hydrateHistory = useChatStore((state) => state.hydrateHistory);
   const startNewThread = useChatStore((state) => state.startNewThread);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -44,17 +85,42 @@ export function ChatContainer() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, chatStage]);
 
+  const handleExportChat = () => {
+    const active = threads.find((t) => t.id === threadId);
+    const markdown = buildChatExportMarkdown(messages, active?.title ?? null);
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `deeksh-chat-${dateLabelOf(new Date())}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const toolbar = (
     <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2">
       <ThreadSwitcher />
-      <button
-        type="button"
-        onClick={() => void startNewThread()}
-        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-      >
-        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-        New Chat
-      </button>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={handleExportChat}
+          disabled={messages.length === 0}
+          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          Export Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => void startNewThread()}
+          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        >
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          New Chat
+        </button>
+      </div>
     </div>
   );
 

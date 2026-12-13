@@ -12,8 +12,8 @@
  * The real Zustand chat store supplies the messages; no network involved.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
 
 import ChatContainer from '@/components/chat/ChatContainer';
 import { useChatStore } from '@/store/useChatStore';
@@ -187,5 +187,73 @@ describe('ChatContainer — execution stage badges (Pass 1)', () => {
     expect(screen.queryByText('Analyzing request…')).not.toBeInTheDocument();
     expect(screen.queryByText('Running tools…')).not.toBeInTheDocument();
     expect(screen.queryByText('Finalizing…')).not.toBeInTheDocument();
+  });
+});
+
+describe('ChatContainer — Export Chat (Markdown download)', () => {
+  it('downloads the thread as deeksh-chat-YYYY-MM-DD.md with turns + sources', async () => {
+    setMessages([
+      { id: 'm1', role: 'user', content: 'What is the launch code?', created_at: '2026-12-13T10:00:00.000Z' },
+      {
+        id: 'm2',
+        role: 'assistant',
+        content: 'The code is 77429 [S1].',
+        created_at: '2026-12-13T10:00:05.000Z',
+        sources: [
+          {
+            marker: 'S1',
+            document_id: 'doc-1',
+            chunk_id: 'c1',
+            filename: 'plan.pdf',
+            page: 2,
+            heading: null,
+            similarity: 0.9,
+          },
+        ],
+      },
+    ]);
+    useChatStore.setState({ threads: [], threadId: null });
+
+    let capturedBlob: Blob | null = null;
+    let capturedName = '';
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlob = blob;
+      return 'blob:fake-chat-export';
+    }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn() as typeof URL.revokeObjectURL;
+    const anchorClick = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        capturedName = this.download;
+      });
+
+    try {
+      render(<ChatContainer />);
+      fireEvent.click(screen.getByRole('button', { name: /Export Chat/ }));
+
+      expect(capturedName).toMatch(/^deeksh-chat-\d{4}-\d{2}-\d{2}\.md$/);
+      expect(capturedBlob).not.toBeNull();
+      const text = await (capturedBlob as unknown as Blob).text();
+      expect(text).toContain('# DEEKSH AI Chat');
+      expect(text).toContain('## You');
+      expect(text).toContain('What is the launch code?');
+      expect(text).toContain('## DEEKSH AI');
+      expect(text).toContain('The code is 77429 [S1].');
+      expect(text).toContain('[S1](/documents/doc-1?page=2');
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+      anchorClick.mockRestore();
+    }
+  });
+
+  it('disables Export Chat when there are no messages', () => {
+    setMessages([]);
+
+    render(<ChatContainer />);
+
+    expect(screen.getByRole('button', { name: /Export Chat/ })).toBeDisabled();
   });
 });

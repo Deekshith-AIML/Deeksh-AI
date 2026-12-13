@@ -77,7 +77,11 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     // 5b. Knowledge grounding (LLM turns only): search the user's saved
     //     notes/docs and inject strong hits as [N#] reference notes into
     //     the system context. Best-effort — never blocks or breaks chat.
+    //     TOOL-GATING: when the question is clearly a note lookup (strong
+    //     match + note phrasing, no action verbs), disable tools entirely
+    //     so local models answer directly instead of misfiring a tool call.
     let knowledgeContext: string | null = null;
+    let disableTools = false;
     if (!slash) {
       try {
         const hits = await knowledgeService.searchKnowledge(db, userId, userMessage, 3);
@@ -87,6 +91,15 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
             .map((h, i) => `[N${i + 1}] ${h.title}: ${h.snippet}`)
             .join('\n');
         }
+
+        const NOTE_INTENT_RE =
+          /\b(from my notes?|in my notes?|from my docs?|in my documents?|according to my notes?|what did i write|saved note)\b/i;
+        const ACTION_VERB_RE = /\b(add|create|remind|play|open|email|send)\b/i;
+        const topScore = hits[0]?.score ?? 0;
+        disableTools =
+          topScore >= 0.55 &&
+          NOTE_INTENT_RE.test(userMessage) &&
+          !ACTION_VERB_RE.test(userMessage);
       } catch (err) {
         console.warn(
           '[chat] knowledge search skipped (non-fatal):',
@@ -103,6 +116,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
           documentIds: parsed.data.document_ids,
           useDocuments: parsed.data.use_documents,
           ...(knowledgeContext ? { knowledgeContext } : {}),
+          ...(disableTools ? { disableTools: true } : {}),
           ...(thread && conversationContext
             ? {
                 threadId: thread.id,

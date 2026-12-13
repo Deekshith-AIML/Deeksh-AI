@@ -33,7 +33,8 @@ import { searchWeb } from './search.service.js';
 import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
 import { resolveTargetUrl } from './url.service.js';
 import { validateEmailDraft } from './email.service.js';
-import { ingestDocument, listDocuments, type KnowledgeDoc } from './knowledge.service.js';
+import { ingestDocument, listDocuments, searchKnowledge, type KnowledgeDoc } from './knowledge.service.js';
+import { createCompletionWithFallback } from './ai.service.js';
 import type { Task } from '../../../shared/types.js';
 
 // ---------------------------------------------------------------------------
@@ -48,6 +49,7 @@ export type SlashCommand =
   | { kind: 'open'; target: string }
   | { kind: 'email'; to: string; subject: string; body: string }
   | { kind: 'note'; title: string; content: string }
+  | { kind: 'ask'; question: string }
   | { kind: 'digest' };
 
 const UUID_RE =
@@ -191,6 +193,10 @@ export function parseSlashCommand(message: string): SlashCommand | null {
 
   if (command === '/digest') {
     return { kind: 'digest' };
+  }
+
+  if (command === '/ask') {
+    return { kind: 'ask', question: rest };
   }
 
   return null;
@@ -410,6 +416,48 @@ export async function executeSlashCommand(
         false,
       );
     }
+  }
+
+  if (command.kind === 'ask') {
+    // Knowledge-only path: deterministic retrieval, then a SINGLE
+    // no-tools completion grounded strictly in the [N#] snippets — the
+    // model cannot misfire into create_task/web_search/etc. here.
+    const question = command.question.trim();
+    if (!question) {
+      return slashReply('Usage: /ask <question> — e.g. /ask what is the zebra launch code', false);
+    }
+
+    const hits = await searchKnowledge(client, userId, question, 4);
+    const relevant = hits.filter((h) => h.score >= 0.35);
+    if (relevant.length === 0) {
+      return slashReply('No matching notes found for that question.', false);
+    }
+
+    const notesBlock = relevant
+      .map((h, i) => `[N${i + 1}] ${h.title}: ${h.snippet}`)
+      .join('\n');
+    const completion = await createCompletionWithFallback({
+      model: '',
+      messages: [
+        {
+          role: 'system',
+          content: [
+            'You answer questions strictly from the user\'s saved notes below.',
+            'Use ONLY the notes. Cite [N#] for every claim taken from them.',
+            'If the notes do not contain the answer, say so plainly.',
+            '',
+            '--- SAVED NOTES ---',
+            notesBlock,
+            '--- END SAVED NOTES ---',
+          ].join('\n'),
+        },
+        { role: 'user', content: question },
+      ],
+      temperature: 0.2,
+    });
+
+    const answer = completion.choices[0]?.message?.content?.trim();
+    return slashReply(answer || 'I could not answer that from your notes.', false);
   }
 
   if (command.kind === 'digest') {

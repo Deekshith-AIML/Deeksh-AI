@@ -2019,6 +2019,8 @@ export async function chat(
     useDocuments?: boolean;
     /** Grounded [N#] notes block from the user's knowledge base. */
     knowledgeContext?: string | null;
+    /** When true, the model runs with NO tools (note-lookup gating). */
+    disableTools?: boolean;
     /** Persistent-thread context (controller-resolved); when recentMessages
      *  is provided it replaces the legacy history load. */
     threadId?: string;
@@ -2152,8 +2154,13 @@ export async function chat(
       messages,
       // save_memory is appended as tool #1 so `create_task` keeps its
       // position as tools[0] (asserted by the existing tool suite).
-      tools: [createTaskTool, updateTaskTool, saveMemoryTool, webSearchTool, playMediaTool, openUrlTool, sendEmailTool],
-      tool_choice: 'auto',
+      // Tool-gating (note-intent questions) omits tools entirely.
+      ...(options?.disableTools
+        ? {}
+        : {
+            tools: [createTaskTool, updateTaskTool, saveMemoryTool, webSearchTool, playMediaTool, openUrlTool, sendEmailTool],
+            tool_choice: 'auto' as const,
+          }),
       temperature: 0.3,
     });
 

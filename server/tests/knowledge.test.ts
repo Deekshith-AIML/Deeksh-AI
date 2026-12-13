@@ -312,4 +312,79 @@ describe('knowledge HTTP + slash commands', () => {
     expect(system).toContain('[N1] Launch codes');
     expect(system).toContain('77429');
   });
+
+  it('/ask with no matching notes returns immediately with ZERO LLM calls', async () => {
+    const res = await request(app)
+      .post('/api/chat')
+      .set(authA())
+      .send({ message: '/ask what is the zebra launch code' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('No matching notes found for that question.');
+    expect(openaiCreate).not.toHaveBeenCalled();
+  });
+
+  it('/ask grounded: single no-tools completion from [N#] snippets only', async () => {
+    await ingestDocument(fakeCreateUserScopedClient(TOKEN_A), USER_A, {
+      title: 'Launch codes',
+      content: 'The zebra launch code is 77429.',
+    });
+    openaiCreate.mockResolvedValue(assistantReply('The zebra launch code is 77429. [N1]'));
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set(authA())
+      .send({ message: '/ask what is the zebra launch code' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('77429');
+    expect(res.body.reply).toContain('[N1]');
+
+    // Exactly one completion, with NO tools offered.
+    expect(openaiCreate).toHaveBeenCalledTimes(1);
+    const args = openaiCreate.mock.calls[0]![0] as {
+      tools?: unknown;
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(args.tools).toBeUndefined();
+    const joined = args.messages.map((m) => m.content).join('\n');
+    expect(joined).toContain('[N1] Launch codes');
+    expect(joined).toContain('77429');
+  });
+
+  it('gates tools OFF for note-intent questions ("from my notes")', async () => {
+    await ingestDocument(fakeCreateUserScopedClient(TOKEN_A), USER_A, {
+      title: 'Launch codes',
+      content: 'The zebra launch code is 77429.',
+    });
+    openaiCreate.mockResolvedValue(assistantReply('The zebra launch code is 77429. [N1]'));
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set(authA())
+      .send({ message: 'What is the zebra launch code from my notes?' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('77429');
+
+    const args = openaiCreate.mock.calls[0]![0] as { tools?: unknown };
+    expect(args.tools).toBeUndefined();
+  });
+
+  it('does NOT gate when the message contains an action verb ("add…")', async () => {
+    await ingestDocument(fakeCreateUserScopedClient(TOKEN_A), USER_A, {
+      title: 'Launch codes',
+      content: 'The zebra launch code is 77429.',
+    });
+    openaiCreate.mockResolvedValue(assistantReply('Task created.'));
+
+    await request(app)
+      .post('/api/chat')
+      .set(authA())
+      .send({ message: 'Add a task in my notes to renew the zebra launch code' });
+
+    const args = openaiCreate.mock.calls[0]![0] as { tools?: unknown[] };
+    expect(Array.isArray(args.tools)).toBe(true);
+    expect(args.tools!.length).toBeGreaterThan(0);
+  });
 });
