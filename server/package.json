@@ -19,6 +19,7 @@
     "smoke:embeddings:gemini": "tsx scripts/embedding-smoke.ts --provider=gemini",
     "smoke:embeddings:ollama": "tsx scripts/embedding-smoke.ts --provider=ollama",
     "reembed": "tsx scripts/reembed-documents.ts",
+    "verify:migrations": "docker cp ../supabase/local-dev/verify_migrations_0001_0018.sql m61-pg:/tmp/verify_migrations.sql && docker exec m61-pg psql -U postgres -d task_assistant -v ON_ERROR_STOP=1 -f /tmp/verify_migrations.sql",
     "eval:documents": "tsx scripts/evaluate-document-rag.ts",
     "eval:documents:self-check": "tsx scripts/evaluate-document-rag.ts --self-check"
   },

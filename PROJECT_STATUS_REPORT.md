@@ -1,18 +1,29 @@
 # DEEKSH AI — Project Status Report
 
 **Milestone:** 5 — Personal Knowledge Base & RAG (Phase 12 evaluation)
-**Date:** 2026-11-10 (M5) / 2026-11-13 (M6 Phase 6 update)
-**Status:** Milestone 5 implemented through Phase 12. Deterministic evaluation
-and all six gates green. Live document RAG verification **blocked** by missing
-Supabase service-role configuration.
+**Date:** 2026-11-10 (M5) / 2026-11-13 (M6 Phase 6) / 2026-12-13 (current)
+**Status:** All migrations `0001`–`0018` applied to the local `m61-pg` stack
+and verified live by a 262-assertion read-only script. Server suite
+**701/701 (46 files)**, client suite **28/28 (4 files)**, all six gates
+green. Work is committed on `main` (ahead 4, not pushed).
 
-**Milestone 6 update (2026-11-13):** Phases 0–6 of the Multi-Agent
-Orchestration Engine are complete — including Phase 6 (human approval +
-secure execution: approval lifecycle, immutable payload binding, fail-closed
-execution gate, authenticated `/api/approvals` API, all 16 mandated security
-scenarios). Server suite: **618/618 passed, 43 files**; all six gates green.
-Migration `0013_agent_workflows.sql` remains **unapplied to any live DB**
-(SQL inspection only). Phase 7 not started. See `MILESTONE_6_REPORT.md`.
+**Current snapshot (2026-12-13):**
+- M6 Phases 0–7 complete, including Phase 7 (recovery/error handling).
+- All 18 migrations applied to the local `task_assistant` database and
+  verified by `supabase/local-dev/verify_migrations_0001_0018.sql`
+  (read-only, idempotent, 262 assertions, 0 failures) — see §13.
+- Dual embedding spaces live: 1536-d (`embedding`, HNSW) and 768-d
+  (`embedding_768`, HNSW) with `match_*_768` RPCs (migration 0018).
+- Provider flags `LLM_PROVIDER` / `EMAIL_PROVIDER` / `EMBEDDING_PROVIDER`
+  with fast-fail validation; `GET /api/health/schedulers` +
+  `worker-supervisor` with `scheduler_heartbeats`.
+- Client test suite added (Vitest + React Testing Library, 28 tests).
+- Live stack: `m61-pg` (55434), `m61-gotrue` (55435), `m61-pgrst` (55436),
+  shim (55437), API (:3001), worker:supervised, frontend (:3002),
+  Ollama (:11434).
+
+Historical detail for M5/M6 Phases 0–6 is preserved below; where a later
+section says "blocked" or "unapplied", the current state supersedes it.
 
 This report is evidence-based. Every claim below is labelled:
 
@@ -76,7 +87,8 @@ independently.
 | Knowledge Base UI (list, search, citation viewer) | Implemented, build-verified |
 
 Explicitly **not** implemented (scope control): OCR, malware scanning,
-multi-agent orchestration, Gmail API, Google Calendar API, WhatsApp, YouTube.
+Gmail API, Google Calendar API, WhatsApp, YouTube. (Multi-agent orchestration
+was later implemented as Milestone 6 — see §18.)
 
 ---
 
@@ -92,6 +104,9 @@ multi-agent orchestration, Gmail API, Google Calendar API, WhatsApp, YouTube.
 | M4.2 | Stabilization + production readiness | Complete |
 | M5 | Personal Knowledge Base + RAG (Phases 1–11) | Complete |
 | M5 Phase 12 | Document RAG evaluation | Deterministic evaluation complete; live E2E blocked |
+| M6 Phases 0–6 | Multi-Agent Orchestration Engine + approval/security | Complete |
+| M6 Phase 7 | Workflow recovery & error handling | Complete |
+| Prompt 4 | Migration verification (262 assertions), client tests, docs | Complete |
 
 ---
 
@@ -105,10 +120,13 @@ multi-agent orchestration, Gmail API, Google Calendar API, WhatsApp, YouTube.
 | Express | 4.21 | tests |
 | Next.js | 15.5.28 | production build |
 | React | via Next.js | build |
-| PostgreSQL | 16.15 (Docker `chitti-pg`, port 55432) | live |
+| PostgreSQL | 16.15 (Docker `m61-pg`, host port 55434) | live |
 | pgvector | 0.8.7 | live |
-| PostgREST | 12.2.0 (verification harness only) | live |
+| PostgREST | 12.2.0 (Docker `m61-pgrst`, host port 55436) | live |
+| Supabase gotrue | v2.151.0 (Docker `m61-gotrue`, host port 55435) | live |
+| Local shim | `supabase/local-dev/m61-shim.mjs` (`SUPABASE_URL`, port 55437) | live |
 | Supabase JS | 2.45.x | tests |
+| Vitest | 5.1.2 (server 701 tests, client 28 tests) | tests |
 | Gemini | chat + `gemini-embedding-2` (1536 dims) | live API |
 | Ollama | `embeddinggemma` (768 dims, isolated) | previously verified |
 
@@ -130,20 +148,34 @@ multi-agent orchestration, Gmail API, Google Calendar API, WhatsApp, YouTube.
 | `0008_match_memories_category_and_conflict_link.sql` | category filter + conflict link | applied |
 | `0009_match_memories_hybrid_lexical.sql` | hybrid retrieval + FTS index + grants | **applied 2026-11-08** |
 | `0010_service_role_worker_grants.sql` | least-privilege worker grants | **applied 2026-11-08** |
-| `0011_documents_schema.sql` | documents, chunks (`vector(1536)` + HNSW), jobs, RLS, `match_document_chunks`, worker functions | requires live DB for verification |
-| `0012_documents_storage.sql` | private `documents` bucket + storage policies (guarded) | requires live DB/Storage for verification |
+| `0011_documents_schema.sql` | documents, chunks (`vector(1536)` + HNSW), jobs, RLS, `match_document_chunks`, worker functions | applied |
+| `0012_documents_storage.sql` | private `documents` bucket + storage policies (guarded) | applied (no-op locally — no `storage` schema) |
+| `0013_agent_workflows.sql` | `agent_runs/steps/approvals/audit_events`, owner triggers, RLS | **applied** |
+| `0014_agent_workflow_leases.sql` | step claim leases | **applied** |
+| `0015_agent_workflow_retry.sql` | retry scheduling (backoff) | **applied** |
+| `0016_agent_workflow_atomic_claim.sql` | `atomic_step_claim()` RPC | **applied** |
+| `0017_scheduler_heartbeats.sql` | heartbeat table + service-role grants | **applied** |
+| `0018_embedding_dimension_support.sql` | parallel 768-d space: `embedding_768` columns, 2 HNSW indexes, `match_*_768` RPCs, relaxed dimension CHECKs | **applied** |
+
+All 18 migrations are applied to the local `task_assistant` database and
+verified live by `supabase/local-dev/verify_migrations_0001_0018.sql`
+(read-only `BEGIN READ ONLY … ROLLBACK`, idempotent, 262 assertions covering
+tables, enums, vector columns, all indexes, all RPCs, CHECK constraints, RLS
+flags/policies, triggers and grants; any failure raises an explicit
+`EXCEPTION` and psql exits non-zero). Run it with
+`npm run verify:migrations --prefix server`.
 
 There is **no** `supabase_migrations.schema_migrations` table locally;
 migration state was determined by inspecting the actual schema, then only the
 genuinely missing migrations were applied. No migration was blindly re-run, no
-database was dropped, no user table was truncated. Migrations 0011–0012 have
-not been exercised against a live Supabase project in this phase.
+database was dropped, no user table was truncated.
 
-**Tables:** 9 in `public` for M1–M4.2 (`users`, `tasks`, `messages`,
-`reminders`, `memories`, `memory_settings`, `memory_extraction_jobs`,
-`integration_grants`, `memory_dedupe_audit`), plus M5's `documents`,
-`document_chunks` and `document_processing_jobs` once migration 0011 is
-applied.
+**Tables:** 17 in `public` — `users`, `tasks`, `messages`, `reminders`,
+`memories`, `memory_settings`, `memory_extraction_jobs`,
+`integration_grants`, `memory_dedupe_audit`, `documents`,
+`document_chunks`, `document_processing_jobs`, `agent_runs`,
+`agent_run_steps`, `agent_approvals`, `agent_audit_events`,
+`scheduler_heartbeats`. RLS is enabled on all 17 with 55 policies.
 
 **Memory indexes:**
 
@@ -161,9 +193,11 @@ user/document/chunk-index and pending-job indexes (migration 0011).
 `auth.uid() = user_id` SELECT/INSERT/UPDATE/DELETE policies; document tables
 add the same ownership model and storage policies are scoped per user folder.
 
-**Local data note:** the local DB contains 6 fixture users, 2 tasks, 15
-legacy reminder fixtures, and 40 synthetic benchmark memories. **These are
-fixtures, not real user data.**
+**Local data note:** the local DB contains fixture users/tasks/reminders and
+40 synthetic benchmark memories, plus agent-workflow rows protected from
+mutation (34 `agent_runs`, 94 `agent_run_steps`, 34 `agent_approvals` —
+never reset, dropped or truncated). **These are fixtures, not real user
+data.**
 
 ---
 
@@ -300,6 +334,15 @@ All routes except `/health` require `Authorization: Bearer <Supabase JWT>`.
 | GET | `/api/documents/:id/content` | authenticated local content |
 | GET | `/api/documents/:id/chunks` | chunk preview with provenance |
 | POST | `/api/documents/search` | semantic search over ready documents |
+| GET | `/api/health/schedulers` | per-scheduler `ok` / `last_error` / heartbeat (worker supervisor) |
+| GET | `/api/approvals` | list approval requests |
+| GET | `/api/approvals/:id` | approval detail |
+| POST | `/api/approvals/:id/approve` | approve (payload-hash bound) |
+| POST | `/api/approvals/:id/reject` | reject |
+| POST | `/api/approvals/:id/cancel` | cancel a pending request |
+
+Chat tool calling additionally supports `update_task` (plus create/list tasks
+and reminders) inside `POST /api/chat`.
 
 ---
 
@@ -308,30 +351,41 @@ All routes except `/health` require `Authorization: Bearer <Supabase JWT>`.
 Commands (PowerShell-compatible):
 
 ```powershell
-npm test --prefix server                         # 459 / 459 passed, 36 files
+npm test --prefix server                         # 701 / 701 passed, 46 files
 npm run typecheck --prefix server                # source + test configs: clean
-server\node_modules\.bin\tsc.cmd --noEmit -p server/tsconfig.test.json  # clean
-npm run typecheck --prefix client                # clean
-npm run build:server                             # clean
-npm run build:client                             # Next.js production build: success
+npm run build --prefix server                    # tsc build: clean
+npm test --prefix client                         # 28 / 28 passed, 4 files (Vitest + RTL)
+npx --prefix client tsc --noEmit                 # clean
+npm run build --prefix client                    # Next.js production build: success
+npm run verify:migrations --prefix server        # 262 assertions, 0 failures (live DB)
 ```
 
 | Gate | Result |
 |---|---|
-| Server tests | **459 passed / 459** (433 pre-existing preserved + 26 Phase 12 tests) |
-| Test files | 36 / 36 |
+| Server tests | **701 passed / 701** (46 files) |
 | Server typecheck (source + tests) | clean |
-| Client typecheck | clean |
 | Server build | clean |
-| Client build | 6 routes generated, no errors |
+| Client tests | **28 passed / 28** (4 files) |
+| Client typecheck | clean |
+| Client build | success |
+| Migration verification (live) | **262 assertions / 0 failures** |
 | Secret scan of builds | no key values; only env-var names server-side |
 
-Coverage spans authentication, tasks, reminders (including worker), memory
-API, extraction worker/scheduler, embeddings, chat isolation and fallback,
-OAuth callbacks/security, profile, integrations, document upload/extraction/
-chunking/worker/deletion/search/citation navigation, metric regression tests,
-and the Phase 12 document-RAG dataset, metrics, answer-path isolation and edge
-cases.
+Server coverage spans authentication, tasks, reminders (including worker),
+memory API, extraction worker/scheduler, embeddings, chat isolation and
+fallback, OAuth callbacks/security, profile, integrations, document
+upload/extraction/chunking/worker/deletion/search/citation navigation,
+agent-workflow persistence/orchestration/approval/recovery, provider flag
+resolution, scheduler health, and the Phase 12 document-RAG dataset, metrics,
+answer-path isolation and edge cases.
+
+Client coverage (`client/src/__tests__/`): `api.ts` bearer-token attachment,
+error sanitization and 401 handling; `AuthGate` unauthenticated vs
+authenticated rendering; Kanban board status/priority rendering plus Move/Delete
+mutation callbacks; chat message list and `[S#]` document-citation rendering.
+These are unit/component tests with mocked providers — they do **not** prove
+real LLM/email/embedding provider behaviour (that requires the live smoke and
+eval scripts).
 
 ---
 
@@ -417,6 +471,34 @@ filtering, user isolation, duplicate `23505`, superseded-duplicate exemption,
 RLS visibility, extraction atomic claim (1→0), extraction stale recovery,
 reminder atomic claim, stale recovery, future exclusion, cancellation.
 
+### Full schema (0001–0018) — **LIVE VERIFIED** (read-only)
+
+`supabase/local-dev/verify_migrations_0001_0018.sql` (also
+`npm run verify:migrations --prefix server`) runs entirely inside
+`BEGIN READ ONLY … ROLLBACK` against the live `m61-pg` `task_assistant`
+database:
+
+| Section | Assertions |
+|---|---|
+| `vector` extension, 17 tables, 5 enum types | 23 |
+| 4 vector columns with exact dimensions (1536/768) | 4 |
+| 4 HNSW cosine indexes + 1 GIN FTS index | 5 |
+| 38 btree/unique indexes | 38 |
+| 17 function/RPC signatures + 2 superseded overloads dropped + overload count | 20 |
+| RPC semantics (STABLE, SECURITY INVOKER) | 4 |
+| Function EXECUTE grants (match_* allowed, worker RPCs denied to anon/authenticated) | 24 |
+| 10 named CHECK constraints (incl. 2 NOT VALID) | 10 |
+| 46 inline CHECK constraints | 46 |
+| 0002 conditional FK `users_id_auth_fkey` | 1 |
+| RLS enabled on all 17 tables | 17 |
+| 55 RLS policies | 55 |
+| 13 public triggers + 2 `auth.users` triggers | 15 |
+| Storage bucket + policies (guarded; skipped locally — no `storage` schema) | 0 |
+| **Total** | **262 (0 failures)** |
+
+Idempotent (re-run: 0 failures). Negative test verified: a typo'd table name
+produces one aggregated `EXCEPTION` listing every failure and psql exit code 3.
+
 ---
 
 ## 14. Known limitations
@@ -424,11 +506,11 @@ reminder atomic claim, stale recovery, future exclusion, cancellation.
 1. **Resend live delivery — blocked.** `RESEND_API_KEY` / `RESEND_FROM_EMAIL`
    are not configured, so only the mock provider was exercised. Delivery
    status logic is verified; actual email delivery is not.
-2. **Production Supabase project — blocked.**
-   `SUPABASE_SERVICE_ROLE_KEY` is absent from `server/.env`, and `SUPABASE_URL`
-   points at a remote project. Live verification therefore ran on an isolated
-   local stack. The application code path is identical; the remote project
-   itself was not exercised.
+2. **Production Supabase project — not exercised.** All live verification
+   runs on the isolated local Docker stack (`m61-*`); the application code
+   path is identical, but a real hosted Supabase project was not exercised
+   in this phase. The service-role key IS configured locally in `server/.env`
+   (gitignored) and the worker runs against the local stack.
 3. **Benchmark is synthetic.** Gains are dominated by exact-token matching.
    Real-user paraphrase retrieval is not measured.
 4. **Irrelevant inclusion remains 21.95%.** Hybrid does not address it.
@@ -442,15 +524,19 @@ reminder atomic claim, stale recovery, future exclusion, cancellation.
    collection memory exhaustion and `openai` depending on the affected Zod.
    Fixing requires a Zod 4 major upgrade (breaking). Partially mitigated by the
    1 MB JSON body limit; schedule the upgrade deliberately.
-8. **Ollama embedding evaluation** not re-run (768-dim vectors cannot serve
-   the 1536-dim index).
+8. **Ollama embedding evaluation not re-run end-to-end.** Migration 0018 now
+   provides a real 768-dim index (`embedding_768` + HNSW +
+   `match_memories_768` / `match_document_chunks_768`), so 768-dim vectors
+   can serve their own space, but no full 768-dim retrieval evaluation has
+   been executed against it.
 9. **Next.js multiple-lockfile warning** during client build (non-blocking).
 10. **Local DB contains fixtures**, including 15 legacy reminder rows and 40
     synthetic benchmark memories. They are not production data.
-11. **Document RAG live verification — blocked.** `SUPABASE_SERVICE_ROLE_KEY`
-    and `EVAL_USER_ID` are missing, and no local Docker/Supabase stack is
-    available. No live P@5 / R@5 / MRR / citation / faithfulness score exists;
-    only deterministic pipeline and metric tests were run.
+11. **Document RAG live quality scores — not computed.** The local stack and
+   service-role key are now available, but `EVAL_USER_ID` / `EVAL_CONFIRM`
+   have not been used to run `npm run eval:documents` end-to-end. No live
+   P@5 / R@5 / MRR / citation / faithfulness score exists; only
+   deterministic pipeline and metric tests were run.
 12. **No OCR and no malware scanning.** Scanned PDFs fail with
     `SCANNED_PDF_REQUIRES_OCR`; password-protected/encrypted PDFs are
     unsupported (encrypted DOCX ZIP entries are rejected).
@@ -471,18 +557,21 @@ reminder atomic claim, stale recovery, future exclusion, cancellation.
 | `PORT` | no | default 3001 |
 | `NODE_ENV` | no | `development` / `production` / `test` |
 | `CORS_ORIGIN` | production | comma-separated allow-list |
-| `SUPABASE_URL` | yes | project URL |
+| `SUPABASE_URL` | yes | local: `http://127.0.0.1:55437` (the shim) |
 | `SUPABASE_ANON_KEY` | yes | public/publishable key |
 | `SUPABASE_SERVICE_ROLE_KEY` | **worker only** | secret; never in client |
+| `LLM_PROVIDER` | no | `auto` (default) / `gemini` / `ollama` / `mock`; invalid values fail fast at startup |
 | `GEMINI_API_KEY` | yes | server-side only |
 | `GEMINI_MODEL` | no | default `gemini-3.8-flash` |
 | `GEMINI_BASE_URL` | no | override endpoint |
-| `EMBEDDING_PROVIDER` | no | `gemini` (default) or `ollama` |
+| `EMAIL_PROVIDER` | no | `auto` (default) / `resend` / `mock`; `resend` without credentials degrades to `mock` with a warning |
+| `EMBEDDING_PROVIDER` | no | `auto` (default) / `gemini` / `ollama` / `mock`; unknown values raise a typed error |
 | `GEMINI_EMBEDDING_MODEL` | no | default `gemini-embedding-2` |
 | `OLLAMA_BASE_URL` | ollama only | local evaluation |
 | `OLLAMA_EMBEDDING_MODEL` | ollama only | `embeddinggemma` |
 | `RESEND_API_KEY` | email only | secret |
 | `RESEND_FROM_EMAIL` | email only | verified sender |
+| `STORAGE_PROVIDER` | no | `supabase` (default) or `local` |
 | `APP_BASE_URL` | no | links inside reminder emails |
 
 ### Client (`client/.env.local`, template in `client/.env.example`)
@@ -500,10 +589,8 @@ Never place `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, or
 
 ## 16. Deployment requirements
 
-1. Supabase project with migrations `0001`–`0012` applied in order.
-   Migration `0013_agent_workflows.sql` (agent runs/steps/approvals +
-   append-only audit, M6) is written and inspection-verified but **not yet
-   applied anywhere** — apply it only to a local/staging stack first.
+1. Supabase project with migrations `0001`–`0018` applied in order, then
+   verify with `npm run verify:migrations --prefix server` (262 assertions).
 2. API server: Node ≥ 20, server env set, `npm run build` then
    `npm start`; expose `/health` for liveness.
 3. Worker: same env **plus** `SUPABASE_SERVICE_ROLE_KEY`;
@@ -523,10 +610,16 @@ Never place `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, or
 
 - Baseline commit preserved: `8c61e5b` ("Secure Coolie AI authentication and
   task API").
-- Stabilization branch: `stabilization/m4.2`.
 - Checkpoint commit: `ba180ae` — "feat: complete DEEKSH AI milestones
   M2-M4.1" (single reviewed checkpoint because the changes are
   interconnected). History was **not** rewritten.
+- Current branch: **`main`**, **ahead 4, not pushed** (as of 2026-12-13):
+  - `afd1dc2` — P0
+  - `8bc2e45` — P5
+  - `3e9fedf` — P6 + P4
+  - `5c43f78` — P3
+- Prompt 4 deliverables (migration verification script, client test suite,
+  README, this refresh) are committed on `main` as well.
 
 ---
 
@@ -536,48 +629,41 @@ Never place `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, or
 
 Milestone 5 is implemented through Phase 12.
 Deterministic evaluation, the full regression suite and all six gates are
-green. Live document RAG verification remains blocked: the final audit on
-2026-11-10 found `SUPABASE_SERVICE_ROLE_KEY`, `EVAL_USER_ID` and
-`EVAL_CONFIRM` missing (no local Supabase/Docker stack; no Ollama
-configuration).
+green. Live document RAG *quality* verification remains open: the audit on
+2026-11-10 found `EVAL_USER_ID` / `EVAL_CONFIRM` missing, so no live
+P@5/R@5/MRR/citation score exists (the local stack itself is now fully
+operational — see §13).
 
 **Decision: M5 is implementation-complete but not fully production-verified.
 No live retrieval, citation or answer-quality score is claimed.**
 
-### M6 — Multi-Agent Orchestration Engine (Phases 0–6)
+### M6 — Multi-Agent Orchestration Engine (Phases 0–7)
 
-Phases 0–6 are complete: shared interfaces, registry, workflow persistence,
-orchestrator, domain agents, and human approval + secure execution.
-Server suite **618/618 passed, 43 files** (all prior baselines preserved,
-42 new Phase 6 tests covering the 16 mandated security scenarios); all six
-gates green (server tests, server typecheck source+test, server build,
-client typecheck, client build, migration/RLS inspection 12/12).
+Phases 0–7 are complete: shared interfaces, registry, workflow persistence,
+orchestrator, domain agents, human approval + secure execution, and
+recovery/error handling (stale-lease recovery, retries with backoff,
+`atomic_step_claim`). All 18 migrations including `0013`–`0017` are applied
+to the local database and verified live (262-assertion read-only script).
+Server suite **701/701 passed, 46 files**; client suite **28/28, 4 files**;
+all six gates green.
 
-**Decision: Phase 6 is implemented and tested. It is NOT live-verified —
-migration `0013_agent_workflows.sql` (extended with the approval lifecycle,
-append-only audit table, owner trigger and RLS policies) has never been
-applied to a database; RLS/trigger/partial-index behavior is verified by
-SQL inspection only, and approval E2E tests run against the in-memory fake.
-Phase 7 (recovery/error handling) has not been started. No commits or
-pushes have been made; all M5 + M6 work remains uncommitted on
-`stabilization/m4.2`.**
+**Decision: Phase 6–7 are implemented, unit-tested AND live-schema-verified
+(DDL, RLS, triggers, partial indexes and RPC grants confirmed on `m61-pg`).
+Approval/claim E2E flows still run against the in-memory fake in tests —
+live data-path E2E was not run to protect existing rows (34 agent_runs /
+94 agent_run_steps / 34 agent_approvals).**
 
 Next steps, in order:
 
-1. Stand up a local/staging Supabase stack and apply migrations `0001`–`0013`
-   there (never to production as part of a milestone), then live-verify
-   Phase 6: RLS policies, the owner-consistency trigger, the partial unique
-   pending index, and an approval E2E against the real database.
-2. Continue M6 with Phase 7 (workflow recovery and error handling), keeping
-   all 618 server tests green and re-running all six gates per phase.
-3. Configure a dedicated synthetic test account (`EVAL_USER_ID`) and a
-   development/staging `SUPABASE_SERVICE_ROLE_KEY`, then run
-   `npm run eval:documents --prefix server` with `EVAL_CONFIRM=yes` to obtain
-   the first real P@5 / R@5 / MRR / citation / latency results.
-4. Only then evaluate whether any retrieval tuning is justified; do not tune
-   against the synthetic benchmark alone.
-5. Run the same live checks against the real Supabase project.
-6. Verify Resend live delivery with an authorized test recipient.
-7. Address remaining rate limiting / `helmet` / API graceful shutdown.
-8. Plan the Zod 4 upgrade.
-9. Build a paraphrase-based retrieval dataset before tuning thresholds.
+1. Run `npm run eval:documents --prefix server` with a dedicated synthetic
+   `EVAL_USER_ID` and `EVAL_CONFIRM=yes` to obtain the first real
+   P@5 / R@5 / MRR / citation / latency results.
+2. Evaluate the 768-dim (Ollama) retrieval space end-to-end now that
+   migration 0018 provides its own index and RPCs.
+3. Verify Resend live delivery with an authorized test recipient
+   (`RESEND_API_KEY` + `RESEND_FROM_EMAIL`).
+4. Complete genuine Google OAuth with real Google Cloud credentials.
+5. Address remaining rate limiting / `helmet` / API graceful shutdown.
+6. Plan the Zod 4 upgrade.
+7. Build a paraphrase-based retrieval dataset before tuning thresholds.
+8. Push `main` only when explicitly requested (currently ahead, unpushed).
