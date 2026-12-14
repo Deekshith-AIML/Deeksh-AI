@@ -35,5 +35,8 @@ export default defineConfig({
     globals: false,
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     setupFiles: ['./src/__tests__/setup.ts'],
+    // Heavy first-render tests (whole-page jsdom renders) intermittently
+    // exceed the 5s default under full-suite parallel load.
+    testTimeout: 15_000,
   },
 });

@@ -39,7 +39,6 @@ import ThemeSwitcher from '@/components/ThemeSwitcher';
 import WorkspaceTabs from '@/components/WorkspaceTabs';
 import SidebarThreadList from '@/components/SidebarThreadList';
 import ApiKeySettings from '@/components/ApiKeySettings';
-import MemoryManager from '@/components/MemoryManager';
 import LandingPage from '@/components/LandingPage';
 import { buildDigestMarkdown, digestFileName } from '@/lib/digest';
 import { cn } from '@/lib/utils';
@@ -143,10 +142,6 @@ function Dashboard() {
           {!sidebarCollapsed && (
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold tracking-tight">DEEKSH AI</p>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden="true" />
-                Local • $0 Cost
-              </span>
             </div>
           )}
         </div>
@@ -178,9 +173,6 @@ function Dashboard() {
         )}
 
         <div className="mt-auto border-t border-line p-2">
-          <div className="mb-1">
-            <MemoryManager collapsed={sidebarCollapsed} />
-          </div>
           <div className="mb-1">
             <ApiKeySettings collapsed={sidebarCollapsed} />
           </div>

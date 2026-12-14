@@ -141,8 +141,11 @@ describe('"New Chat" thread reset', () => {
 
     render(<ChatContainer />);
     expect(screen.getByText('Old message')).toBeInTheDocument();
+    // The in-pane sub-navbar (with its New Chat button) was removed — the
+    // sidebar "+ New Chat" button invokes this same store action.
+    expect(screen.queryByRole('button', { name: /New Chat/ })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /New Chat/ }));
+    await useChatStore.getState().startNewThread();
 
     await waitFor(() =>
       expect(apiMock.post).toHaveBeenCalledWith('/chat/threads', {}),

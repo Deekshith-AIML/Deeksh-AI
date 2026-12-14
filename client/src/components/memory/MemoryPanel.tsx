@@ -214,7 +214,7 @@ function AddMemoryForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3">
+    <form onSubmit={handleSubmit} className="mb-4 rounded-lg border border-line bg-elevated/70 p-3">
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-xs font-semibold text-ink2">Remember something</h3>
         <button type="button" onClick={() => setOpen(false)} aria-label="Close add memory form">
@@ -227,7 +227,7 @@ function AddMemoryForm() {
         placeholder="e.g. I prefer Python for scripting."
         rows={2}
         maxLength={4000}
-        className="mb-2 w-full resize-none rounded-md border border-linestrong bg-elevated px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+        className="mb-2 w-full resize-none rounded-md border border-linestrong bg-elevated px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
       />
       <div className="flex items-center gap-2">
         <select

@@ -120,11 +120,8 @@ export function TodaysBriefCard({ compact = false }: TodaysBriefCardProps) {
   }
 
   return (
-    <section
-      aria-label="Today's Brief"
-      className="rounded-2xl bg-gradient-to-br from-indigo-400/50 via-line to-emerald-400/40 p-px shadow-elevated"
-    >
-      <div className="rounded-2xl bg-surface/85 px-5 py-4 backdrop-blur-md">
+    <section aria-label="Today's Brief" className="brief-surface rounded-2xl shadow-elevated">
+      <div className="rounded-2xl px-5 py-4 backdrop-blur-md">
         {/* Header: greeting, date badge, progress, actions */}
         <div className="flex flex-wrap items-start gap-3">
           <div className="min-w-0 flex-1">
@@ -175,16 +172,14 @@ export function TodaysBriefCard({ compact = false }: TodaysBriefCardProps) {
         </div>
 
         {/* Bento grid */}
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3 md:items-stretch">
           {/* Focus & due tasks */}
-          <div className="rounded-xl border border-line bg-elevated/70 p-3">
+          <div className="rounded-xl border border-line/60 bg-elevated/70 p-4">
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted">
               Focus &amp; Due Tasks
             </h3>
             {brief.priorityTasks.length === 0 ? (
-              <p className="mt-2 text-xs leading-relaxed text-muted">
-                All clear — nothing pending right now.
-              </p>
+              <p className="mt-2 text-xs leading-relaxed text-muted">No pending tasks</p>
             ) : (
               <ul className="mt-2 space-y-1.5">
                 {brief.priorityTasks.map((task) => (
@@ -222,20 +217,18 @@ export function TodaysBriefCard({ compact = false }: TodaysBriefCardProps) {
           </div>
 
           {/* Memory nudges */}
-          <div className="rounded-xl border border-line bg-elevated/70 p-3">
+          <div className="rounded-xl border border-line/60 bg-elevated/70 p-4">
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted">
               Memory Nudges
             </h3>
             {brief.memoryNudges.length === 0 ? (
-              <p className="mt-2 text-xs leading-relaxed text-muted">
-                No deadline or commitment nudges right now.
-              </p>
+              <p className="mt-2 text-xs leading-relaxed text-muted">No active nudges</p>
             ) : (
               <ul className="mt-2 space-y-2">
                 {brief.memoryNudges.map((nudge) => (
                   <li key={nudge.id}>
                     <p className="text-xs leading-relaxed text-ink">
-                      <span className="mr-1.5 inline-flex items-center rounded-full bg-indigo-50 px-1.5 py-0.5 align-middle text-[10px] font-medium capitalize text-indigo-700 ring-1 ring-indigo-200">
+                      <span className="mr-1.5 inline-flex items-center rounded-full bg-accentsoft px-1.5 py-0.5 align-middle text-[10px] font-medium capitalize text-accent ring-1 ring-line">
                         {nudge.category}
                       </span>
                       {nudge.fact}
@@ -255,7 +248,7 @@ export function TodaysBriefCard({ compact = false }: TodaysBriefCardProps) {
           </div>
 
           {/* Quick actions */}
-          <div className="rounded-xl border border-line bg-elevated/70 p-3">
+          <div className="rounded-xl border border-line/60 bg-elevated/70 p-4">
             <h3 className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
               <Sparkles className="h-3 w-3" aria-hidden="true" />
               Quick Actions

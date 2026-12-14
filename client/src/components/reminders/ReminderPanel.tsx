@@ -4,10 +4,11 @@
  * Reminder management panel (Milestone 2) — rendered above the Kanban
  * board in the right pane.
  *
- * VISUAL DISTINCTION (important): reminders use a violet Bell theme with
- * their own status pills, deliberately different from task due dates
- * (slate Clock line on each task card). A reminder is a scheduled EMAIL
- * notification; a due date is a deadline — the UI never merges them.
+ * VISUAL DISTINCTION (important): reminders keep their own status pills,
+ * deliberately different from task due dates (slate Clock line on each
+ * task card). A reminder is a scheduled EMAIL notification; a due date
+ * is a deadline — the UI never merges them. Surfaces/borders use the
+ * shared muted hairline tokens (no bright violet/white chrome).
  *
  * States covered:
  * - loading      → spinner while the list fetches
@@ -36,10 +37,13 @@ import type { Reminder, ReminderStatus } from '@/types';
 // ---------------------------------------------------------------------------
 
 const STATUS_STYLES: Record<ReminderStatus, { label: string; className: string }> = {
-  pending: { label: 'Scheduled', className: 'bg-violet-100 text-violet-700 ring-1 ring-violet-200' },
-  claimed: { label: 'Sending…', className: 'bg-blue-100 text-blue-700 ring-1 ring-blue-200' },
-  sent: { label: 'Delivered', className: 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-200' },
-  failed: { label: 'Failed', className: 'bg-red-100 text-red-700 ring-1 ring-red-200' },
+  pending: { label: 'Scheduled', className: 'bg-accentsoft text-accent ring-1 ring-line' },
+  claimed: { label: 'Sending…', className: 'border border-blue-500/25 bg-blue-500/15 text-blue-600' },
+  sent: {
+    label: 'Delivered',
+    className: 'border border-emerald-500/25 bg-emerald-500/15 text-emerald-600',
+  },
+  failed: { label: 'Failed', className: 'border border-red-500/25 bg-red-500/15 text-red-600' },
   cancelled: { label: 'Cancelled', className: 'bg-subtle text-muted ring-1 ring-line' },
 };
 
@@ -119,11 +123,11 @@ function ReminderCreateForm() {
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex flex-col gap-2 rounded-xl border border-violet-200 bg-violet-50/50 p-3 sm:flex-row sm:items-end"
+      className="flex flex-col gap-2 rounded-xl border border-line bg-elevated/70 p-3 sm:flex-row sm:items-end"
       aria-label="Schedule a new reminder"
     >
       <label className="flex-1">
-        <span className="mb-1 block text-[11px] font-medium text-violet-800">Reminder for</span>
+        <span className="mb-1 block text-[11px] font-medium text-muted">Reminder for</span>
         <Input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -134,7 +138,7 @@ function ReminderCreateForm() {
         />
       </label>
       <label>
-        <span className="mb-1 block text-[11px] font-medium text-violet-800">Email me at</span>
+        <span className="mb-1 block text-[11px] font-medium text-muted">Email me at</span>
         <Input
           type="datetime-local"
           value={when}
@@ -148,7 +152,7 @@ function ReminderCreateForm() {
         type="submit"
         size="sm"
         isLoading={isMutating}
-        className="h-9 shrink-0 bg-violet-700 text-xs text-white hover:bg-violet-800"
+        className="h-9 shrink-0 bg-accent text-xs text-white hover:opacity-90"
       >
         <Bell className="h-3.5 w-3.5" aria-hidden="true" />
         Schedule
@@ -193,11 +197,11 @@ function ReminderRow({ reminder }: ReminderRowProps) {
 
   return (
     <li
-      className="rounded-xl border border-violet-100 bg-elevated p-3 shadow-sm"
+      className="rounded-xl border border-line/60 bg-elevated p-3 shadow-sm"
       data-status={reminder.status}
     >
       <div className="flex items-start gap-2">
-        <Bell className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-500" aria-hidden="true" />
+        <Bell className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <p className="truncate text-xs font-medium text-ink">{reminder.title}</p>
@@ -215,8 +219,8 @@ function ReminderRow({ reminder }: ReminderRowProps) {
             </span>
           </div>
 
-          {/* Delivery time — violet, distinct from the slate due-date line. */}
-          <p className="mt-1 text-[11px] text-violet-700">
+          {/* Delivery time — muted, distinct from the slate due-date line. */}
+          <p className="mt-1 text-[11px] text-muted">
             Email · {format(new Date(reminder.reminder_at), 'MMM d, yyyy · h:mm a')}
           </p>
 
@@ -339,15 +343,15 @@ export function ReminderPanel() {
   return (
     <section
       aria-label="Reminders"
-      className="mb-4 rounded-xl border border-violet-200 bg-elevated p-4"
+      className="mb-4 rounded-xl border border-line bg-elevated p-4"
     >
       {/* Header */}
       <div className="mb-3 flex items-center gap-2">
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-100">
-          <Bell className="h-4 w-4 text-violet-700" aria-hidden="true" />
+        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-accentsoft">
+          <Bell className="h-4 w-4 text-accent" aria-hidden="true" />
         </div>
         <h3 className="text-xs font-semibold text-ink">Email Reminders</h3>
-        <span className="text-[10px] font-medium text-violet-600">
+        <span className="text-[10px] font-medium text-muted">
           scheduled notifications — not due dates
         </span>
       </div>
@@ -356,7 +360,7 @@ export function ReminderPanel() {
       {error && (
         <div
           role="alert"
-          className="mb-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+          className="mb-3 flex items-center gap-2 rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-600"
         >
           <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="flex-1">{error}</span>
@@ -384,7 +388,7 @@ export function ReminderPanel() {
       {successMessage && (
         <div
           role="status"
-          className="mb-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700"
+          className="mb-3 flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-600"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="flex-1">{successMessage}</span>
@@ -416,7 +420,7 @@ export function ReminderPanel() {
         <div className="space-y-4">
           {upcoming.length > 0 && (
             <div>
-              <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-700">
+              <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
                 Upcoming
               </h4>
               <ul className="space-y-2">

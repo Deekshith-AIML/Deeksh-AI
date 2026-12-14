@@ -15,7 +15,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 
-import ChatContainer from '@/components/chat/ChatContainer';
+import ChatContainer, { buildChatExportMarkdown } from '@/components/chat/ChatContainer';
 import { useChatStore } from '@/store/useChatStore';
 import type { ChatMessage, DocumentSource } from '@/types';
 
@@ -28,11 +28,15 @@ describe('ChatContainer — message list', () => {
     setMessages([]);
   });
 
-  it('shows the empty-state invite when there are no messages', () => {
+  it('shows the empty state without the old greeting block or sub-navbar', () => {
     render(<ChatContainer />);
 
-    expect(screen.getByText('Start a conversation')).toBeInTheDocument();
-    expect(screen.getByText(/Remind me to buy groceries/)).toBeInTheDocument();
+    // Redundant greeting/helper copy removed (the brief card greets).
+    expect(screen.queryByText('Start a conversation')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Remind me to buy groceries/)).not.toBeInTheDocument();
+    // No internal sub-header (History / Export Chat / + New Chat).
+    expect(screen.queryByRole('button', { name: /Export Chat/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /New Chat/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Assistant is typing')).not.toBeInTheDocument();
   });
 
@@ -190,96 +194,77 @@ describe('ChatContainer — execution stage badges (Pass 1)', () => {
   });
 });
 
-describe('ChatContainer — Export Chat (Markdown download)', () => {
-  it('downloads the thread as deeksh-chat-YYYY-MM-DD.md with turns + sources', async () => {
-    setMessages([
-      { id: 'm1', role: 'user', content: 'What is the launch code?', created_at: '2026-12-13T10:00:00.000Z' },
-      {
-        id: 'm2',
-        role: 'assistant',
-        content: 'The code is 77429 [S1].',
-        created_at: '2026-12-13T10:00:05.000Z',
-        sources: [
-          {
-            marker: 'S1',
-            document_id: 'doc-1',
-            chunk_id: 'c1',
-            filename: 'plan.pdf',
-            page: 2,
-            heading: null,
-            similarity: 0.9,
-          },
-        ],
-      },
-    ]);
-    useChatStore.setState({ threads: [], threadId: null });
+describe('ChatContainer — no internal sub-navbar; export builder intact', () => {
+  // The Export Chat button now lives ONLY in the global header (page.tsx);
+  // ChatContainer keeps the pure Markdown builder it uses.
+  it('builds export markdown with turns + resolved sources', () => {
+    const markdown = buildChatExportMarkdown(
+      [
+        { id: 'm1', role: 'user', content: 'What is the launch code?', created_at: '2026-12-13T10:00:00.000Z' },
+        {
+          id: 'm2',
+          role: 'assistant',
+          content: 'The code is 77429 [S1].',
+          created_at: '2026-12-13T10:00:05.000Z',
+          sources: [
+            {
+              marker: 'S1',
+              document_id: 'doc-1',
+              chunk_id: 'c1',
+              filename: 'plan.pdf',
+              page: 2,
+              heading: null,
+              similarity: 0.9,
+            },
+          ],
+        },
+      ],
+      null,
+      new Date('2026-12-13T00:00:00.000Z'),
+    );
 
-    let capturedBlob: Blob | null = null;
-    let capturedName = '';
-    const originalCreate = URL.createObjectURL;
-    const originalRevoke = URL.revokeObjectURL;
-    URL.createObjectURL = vi.fn((blob: Blob) => {
-      capturedBlob = blob;
-      return 'blob:fake-chat-export';
-    }) as typeof URL.createObjectURL;
-    URL.revokeObjectURL = vi.fn() as typeof URL.revokeObjectURL;
-    const anchorClick = vi
-      .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(function (this: HTMLAnchorElement) {
-        capturedName = this.download;
-      });
-
-    try {
-      render(<ChatContainer />);
-      fireEvent.click(screen.getByRole('button', { name: /Export Chat/ }));
-
-      expect(capturedName).toMatch(/^deeksh-chat-\d{4}-\d{2}-\d{2}\.md$/);
-      expect(capturedBlob).not.toBeNull();
-      const text = await (capturedBlob as unknown as Blob).text();
-      expect(text).toContain('# DEEKSH AI Chat');
-      expect(text).toContain('## You');
-      expect(text).toContain('What is the launch code?');
-      expect(text).toContain('## DEEKSH AI');
-      expect(text).toContain('The code is 77429 [S1].');
-      expect(text).toContain('[S1](/documents/doc-1?page=2');
-    } finally {
-      URL.createObjectURL = originalCreate;
-      URL.revokeObjectURL = originalRevoke;
-      anchorClick.mockRestore();
-    }
+    expect(markdown).toContain('# DEEKSH AI Chat');
+    expect(markdown).toContain('## You');
+    expect(markdown).toContain('What is the launch code?');
+    expect(markdown).toContain('## DEEKSH AI');
+    expect(markdown).toContain('The code is 77429 [S1].');
+    expect(markdown).toContain('[S1](/documents/doc-1?page=2');
   });
 
-  it('disables Export Chat when there are no messages', () => {
-    setMessages([]);
-
+  it('renders no Export Chat / New Chat buttons inside the chat pane', () => {
+    setMessages([{ id: 'm1', role: 'user', content: 'hello there' }]);
     render(<ChatContainer />);
-
-    expect(screen.getByRole('button', { name: /Export Chat/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Export Chat/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /New Chat/ })).not.toBeInTheDocument();
   });
 });
 
-describe('ChatContainer — DEEKSH AI welcome hero', () => {
+describe('ChatContainer — empty state starter cards', () => {
   beforeEach(() => {
     useChatStore.setState({ composerText: '' });
   });
 
-  it('shows the hero with starter prompt cards on an empty thread', () => {
+  it('shows shortened starter cards (no redundant greeting block)', () => {
     setMessages([]);
 
     render(<ChatContainer />);
 
-    expect(screen.getByText(/Good (morning|afternoon|evening)/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Add a high-priority task/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Search the web with citations/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Play lo-fi focus music/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Query my saved notes/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Good (morning|afternoon|evening)/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Create a task/ })).toBeInTheDocument();
+    expect(screen.getByText('Set priority & due date')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Search the web/ })).toBeInTheDocument();
+    expect(screen.getByText('Live answers with citations')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Play focus audio/ })).toBeInTheDocument();
+    expect(screen.getByText('Lo-fi stream for deep work')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Ask my notes/ })).toBeInTheDocument();
+    expect(screen.getByText('Search saved docs & memory')).toBeInTheDocument();
   });
 
   it('starter card click pre-fills the composer', () => {
     setMessages([]);
 
     render(<ChatContainer />);
-    fireEvent.click(screen.getByRole('button', { name: /Add a high-priority task/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Create a task/ }));
 
     expect(useChatStore.getState().composerText).toBe('/todo Review the proposal !high');
   });

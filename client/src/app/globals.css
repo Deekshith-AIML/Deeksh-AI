@@ -149,4 +149,33 @@ body {
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
   }
+
+  /*
+   * Today's Brief card surface — refined low-contrast gradient per theme
+   * (this app switches themes via [data-theme], not the .dark class, so
+   * the dark/midnight values live here rather than in dark: utilities):
+   *   light:    frosted white — from-indigo-50/70 via-white to-slate-50/80,
+   *             border-slate-200/80
+   *   dark/*:   deep obsidian — from-indigo-500/[0.08] via-slate-900/90
+   *             to-emerald-500/[0.06], border-white/[0.08]
+   */
+  .brief-surface {
+    border: 1px solid rgba(226, 232, 240, 0.8);
+    background: linear-gradient(
+      135deg,
+      rgba(238, 242, 255, 0.7),
+      #ffffff 45%,
+      rgba(248, 250, 252, 0.8)
+    );
+  }
+  [data-theme='dark'] .brief-surface,
+  [data-theme='midnight'] .brief-surface {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: linear-gradient(
+      135deg,
+      rgba(79, 70, 229, 0.08),
+      rgba(15, 23, 42, 0.9) 45%,
+      rgba(16, 185, 129, 0.06)
+    );
+  }
 }

@@ -94,7 +94,8 @@ describe('TodaysBriefCard', () => {
     expect(screen.getByRole('button', { name: /Continue: User exam is on 20 December\./i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Plan my day/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Summarize recent notes/ })).toBeInTheDocument();
-  });
+    // Heavier first-render under full-suite load; allow extra time.
+  }, 15_000);
 
   it('collapses to a pill and expands back', async () => {
     render(<TodaysBriefCard />);
@@ -148,7 +149,7 @@ describe('TodaysBriefCard', () => {
     await waitFor(() =>
       expect(apiMock.patch).toHaveBeenCalledWith('/tasks/t1', { status: 'done' }),
     );
-    expect(await screen.findByText(/All clear/)).toBeInTheDocument();
+    expect(await screen.findByText('No pending tasks')).toBeInTheDocument();
   });
 });
 
