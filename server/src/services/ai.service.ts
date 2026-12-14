@@ -2026,6 +2026,8 @@ export async function chat(
     useDocuments?: boolean;
     /** Grounded [N#] notes block from the user's knowledge base. */
     knowledgeContext?: string | null;
+    /** Fresh [S#] web results for factual follow-ups (cross-check mode). */
+    webContext?: string | null;
     /** When true, the model runs with NO tools (note-lookup gating). */
     disableTools?: boolean;
     /** Persistent-thread context (controller-resolved); when recentMessages
@@ -2137,6 +2139,7 @@ export async function chat(
         timezone: 'Asia/Kolkata',
         rollingSummary: options?.rollingSummary ?? null,
         knowledgeContext: options?.knowledgeContext ?? null,
+        webContext: options?.webContext ?? null,
       }),
     },
     ...FEW_SHOT_DEMO,

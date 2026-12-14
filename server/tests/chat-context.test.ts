@@ -67,6 +67,8 @@ import {
   isConversationalFollowUp,
   hasExplicitActionCue,
   shouldGateToolsForFollowUp,
+  isFactualFollowUp,
+  buildContextualSearchQuery,
 } from '../src/services/intent.service.js';
 import { buildSystemPrompt } from '../src/prompts/system.prompt.js';
 
@@ -220,10 +222,8 @@ describe('persistent chat context (HTTP)', () => {
   });
 
   it('retains context: slash search turn + follow-up question on the same thread', async () => {
-    // Tavily-shaped stub for the /search slash turn.
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
+    // Tavily-shaped stub for the /search slash turn + follow-up search.
+    const fetchSpy = vi.fn(async (url: string, _init?: RequestInit) => {
         if (String(url).includes('api.tavily.com')) {
           return {
             ok: true,
@@ -246,8 +246,8 @@ describe('persistent chat context (HTTP)', () => {
           };
         }
         return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
-      }),
-    );
+    });
+    vi.stubGlobal('fetch', fetchSpy);
 
     // Turn 1: slash web-search (no LLM).
     const turn1 = await request(app)
@@ -283,6 +283,20 @@ describe('persistent chat context (HTTP)', () => {
     expect(joined).toContain('Pushpa: The Rule');
     // Follow-up gating: NO tools offered on the follow-up turn.
     expect(args.tools).toBeUndefined();
+    // Factual follow-up triggered a CONTEXTUALIZED web search (prior topic
+    // + follow-up core) and its [S#] results were injected with the
+    // cross-check instruction — while task tools stayed gated off.
+    const tavilyQueries = fetchSpy.mock.calls
+      .filter((c) => String(c[0]).includes('api.tavily.com'))
+      .map((c) => {
+        const init = c[1] as RequestInit | undefined;
+        return String((JSON.parse(String(init?.body ?? '{}')) as { query?: string }).query ?? '');
+      });
+    expect(
+      tavilyQueries.some((q) => /allu arjun/i.test(q) && /sukumar/i.test(q)),
+    ).toBe(true);
+    expect(joined).toContain('Cross-check the items from the previous assistant message');
+    expect(joined).toContain('[S1] Pushpa: The Rule');
     // No hallucinated few-shot/demo task titles anywhere in the prompt.
     for (const fake of ['Water the plants', 'Call the dentist', 'Buy groceries', 'Call Sukumar']) {
       expect(joined).not.toContain(fake);
@@ -409,6 +423,49 @@ describe('intent.service — follow-up detection', () => {
     expect(hasExplicitActionCue('which of those tasks is urgent?')).toBe(true);
     expect(shouldGateToolsForFollowUp('which of those tasks is urgent?')).toBe(false);
     expect(shouldGateToolsForFollowUp('search which of those films won awards')).toBe(false);
+  });
+
+  it.each([
+    'which of those were directed by Sukumar?',
+    'which ones won awards?',
+    'who directed the first one?',
+  ])('detects factual follow-up: %s', (message) => {
+    expect(isFactualFollowUp(message)).toBe(true);
+  });
+
+  it.each([
+    'tell me more about #3',
+    'what about the first one?',
+    'number 2 please',
+  ])('non-factual follow-ups do not trigger web search: %s', (message) => {
+    expect(isFactualFollowUp(message)).toBe(false);
+  });
+
+  it('builds a contextualized search query from prior topic + follow-up core', () => {
+    expect(
+      buildContextualSearchQuery(
+        'which of those were directed by Sukumar?',
+        'search top 10 films of allu arjun',
+        'Here are the top films...',
+      ),
+    ).toBe('top 10 films of allu arjun directed by Sukumar');
+
+    expect(
+      buildContextualSearchQuery(
+        'which of those was directed by Sukumar?',
+        '/search top films of Allu Arjun',
+        'Pushpa: The Rule ...',
+      ),
+    ).toBe('top films of Allu Arjun directed by Sukumar');
+
+    // Falls back to the prior assistant reply when no prior user turn exists.
+    const fallback = buildContextualSearchQuery(
+      'who directed it?',
+      null,
+      'Pushpa The Rule Ala Vaikunthapurramuloo list',
+    );
+    expect(fallback).toContain('Pushpa');
+    expect(fallback).toContain('who directed it');
   });
 });
 

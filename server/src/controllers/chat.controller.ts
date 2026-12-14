@@ -27,7 +27,12 @@ import * as aiService from '../services/ai.service.js';
 import * as MemoryService from '../services/memory.service.js';
 import * as contextService from '../services/context.service.js';
 import * as knowledgeService from '../services/knowledge.service.js';
-import { shouldGateToolsForFollowUp } from '../services/intent.service.js';
+import { searchWeb } from '../services/search.service.js';
+import {
+  shouldGateToolsForFollowUp,
+  isFactualFollowUp,
+  buildContextualSearchQuery,
+} from '../services/intent.service.js';
 import {
   parseSlashCommand,
   executeSlashCommand,
@@ -84,6 +89,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     //     disable tools entirely so small local models answer directly
     //     from context/history instead of misfiring a tool call.
     let knowledgeContext: string | null = null;
+    let webContext: string | null = null;
     let disableTools = false;
     if (!slash) {
       try {
@@ -115,6 +121,39 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
       if (!disableTools && shouldGateToolsForFollowUp(userMessage)) {
         disableTools = true;
       }
+
+      // Factual follow-ups ("which of those were directed by Sukumar?")
+      // still need grounding: run a CONTEXTUALIZED web search (prior
+      // topic + follow-up core) and inject [S#] results — task tools
+      // stay gated off, so the model cross-checks history against fresh
+      // sources instead of guessing directors/dates from memory.
+      if (disableTools && isFactualFollowUp(userMessage)) {
+        try {
+          const recent = conversationContext?.recentMessages ?? [];
+          const priorAssistant =
+            [...recent].reverse().find((m) => m.role === 'assistant')?.content ?? null;
+          const priorUser =
+            [...recent].reverse().find((m) => m.role === 'user')?.content ?? null;
+          const contextualQuery = buildContextualSearchQuery(
+            userMessage,
+            priorUser,
+            priorAssistant,
+          );
+          if (contextualQuery) {
+            const results = await searchWeb(contextualQuery, 5);
+            if (results.length > 0) {
+              webContext = results
+                .map((r, i) => `[S${i + 1}] ${r.title} (${r.url}): ${r.snippet}`)
+                .join('\n');
+            }
+          }
+        } catch (err) {
+          console.warn(
+            '[chat] follow-up web search skipped (non-fatal):',
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
     }
 
     // 5c. Otherwise run the OpenAI chat + tool-calling loop, injecting
@@ -125,6 +164,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
           documentIds: parsed.data.document_ids,
           useDocuments: parsed.data.use_documents,
           ...(knowledgeContext ? { knowledgeContext } : {}),
+          ...(webContext ? { webContext } : {}),
           ...(disableTools ? { disableTools: true } : {}),
           ...(thread && conversationContext
             ? {
