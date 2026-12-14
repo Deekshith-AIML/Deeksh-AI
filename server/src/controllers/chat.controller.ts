@@ -35,6 +35,10 @@ import {
 } from '../services/intent.service.js';
 import { GEMINI_API_KEY_HEADER, normalizeGeminiApiKey } from '../services/byok.service.js';
 import {
+  shouldAutoExtract,
+  autoExtractAndSave,
+} from '../services/auto-extraction.service.js';
+import {
   parseSlashCommand,
   executeSlashCommand,
   type SlashCommand,
@@ -188,9 +192,31 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
             : {}),
         });
 
-    const response: ChatResponse = thread
-      ? { ...baseResponse, threadId: thread.id }
-      : baseResponse;
+    // 5d. Inline auto-extraction (LLM turns only): durable personal facts
+    //     from substantive user turns are saved (or contradiction-updated)
+    //     and reported as `memoriesSaved` for the UI pill. Best-effort —
+    //     any failure leaves the response untouched. The BYOK key (when
+    //     present) drives the extraction call via the shared provider.
+    let memoriesSaved: ChatResponse['memoriesSaved'];
+    if (!slash && shouldAutoExtract(userMessage)) {
+      try {
+        const saved = await autoExtractAndSave(db, userId, userMessage, {
+          sourceMessageId: messageId ?? null,
+          geminiApiKey: byokGeminiApiKey,
+        });
+        if (saved.length > 0) memoriesSaved = saved;
+      } catch (err) {
+        console.warn(
+          '[chat] auto-extraction skipped (non-fatal):',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    const response: ChatResponse = {
+      ...(thread ? { ...baseResponse, threadId: thread.id } : baseResponse),
+      ...(memoriesSaved ? { memoriesSaved } : {}),
+    };
 
     // 6. Persist the assistant's reply (legacy store, best-effort).
     const assistantId = await aiService.saveMessage(db, userId, 'assistant', response.reply);

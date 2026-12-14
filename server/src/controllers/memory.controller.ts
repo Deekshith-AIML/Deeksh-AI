@@ -49,7 +49,14 @@ export async function listMemories(req: Request, res: Response, next: NextFuncti
       .order('created_at', { ascending: false })
       .limit(100);
     if (error) throw new MemoryService.MemoryServiceError(error.message, error.code);
-    res.json({ memories: data ?? [] });
+    // Manager ordering: pinned first, then most recently updated. Done
+    // in JS so the multi-key sort is identical on Supabase and in tests.
+    const memories = [...(data ?? [])].sort((a, b) => {
+      const pinnedDiff = Number(b.pinned === true) - Number(a.pinned === true);
+      if (pinnedDiff !== 0) return pinnedDiff;
+      return String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''));
+    });
+    res.json({ memories });
   } catch (err) {
     next(err);
   }
@@ -140,27 +147,29 @@ export async function updateMemoryHandler(req: Request, res: Response, next: Nex
       res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
       return;
     }
-    if (Object.keys(parsed.data).length === 0) {
+    // `fact` is the Memory Manager's alias for `content`.
+    const content = parsed.data.content ?? parsed.data.fact;
+    if (content === undefined && parsed.data.pinned === undefined &&
+        parsed.data.status === undefined && parsed.data.sensitivity === undefined) {
       res.status(400).json({ error: 'No valid fields to update.' });
       return;
     }
 
     // Credential rejection on EDIT too (defense in depth): a user (or a
     // compromised session) can never write a secret into an existing row.
-    if (parsed.data.content !== undefined && looksLikeCredential(parsed.data.content)) {
+    if (content !== undefined && looksLikeCredential(content)) {
       res.status(403).json({ error: 'Credential information cannot be stored in a memory.' });
       return;
     }
 
-    const { data, error } = await db
-      .from('memories')
-      .update({ ...parsed.data, updated_at: new Date().toISOString() })
-      .eq('id', req.params.id)
-      .eq('user_id', userId)
-      .select()
-      .maybeSingle();
+    // Service re-embeds on text edits so vector search matches NEW wording.
+    const data = await MemoryService.updateMemoryContent(db, userId, req.params.id ?? '', {
+      content,
+      pinned: parsed.data.pinned,
+      status: parsed.data.status,
+      sensitivity: parsed.data.sensitivity,
+    });
 
-    if (error) throw new MemoryService.MemoryServiceError(error.message, error.code);
     if (!data) {
       res.status(404).json({ error: 'Memory not found.' });
       return;

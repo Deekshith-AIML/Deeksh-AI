@@ -54,6 +54,10 @@ const CATEGORY_LABELS: Record<MemoryCategory, string> = {
   work_info: 'Work',
   recurring_info: 'Recurring',
   other: 'Other',
+  preference: 'Preferences',
+  fact: 'Facts',
+  commitment: 'Commitments',
+  deadline: 'Deadlines',
 };
 
 const SENSITIVITY_STYLES: Record<string, string> = {

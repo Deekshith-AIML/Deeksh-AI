@@ -9,7 +9,8 @@
 
 'use client';
 
-import { Bot, User } from 'lucide-react';
+import { useState } from 'react';
+import { Bot, Brain, User, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { buildDocumentCitationHref } from '../../../../shared/citation-link';
 import EmailDraftCard from './EmailDraftCard';
@@ -32,6 +33,7 @@ function TypingIndicator() {
 
 export function ChatBubble({ message }: ChatBubbleProps) {
   const isUser = message.role === 'user';
+  const [dismissedMemoryIds, setDismissedMemoryIds] = useState<ReadonlySet<string>>(new Set());
 
   return (
     <div
@@ -83,6 +85,30 @@ export function ChatBubble({ message }: ChatBubbleProps) {
               ?.filter((a): a is ConfirmEmailAction => a.type === 'CONFIRM_EMAIL')
               .map((a, i) => (
                 <EmailDraftCard key={`email-${i}`} action={a} />
+              ))}
+            {/* Auto-saved memories from this turn (dismissible pills) */}
+            {message.memoriesSaved
+              ?.filter((m) => !dismissedMemoryIds.has(m.id))
+              .map((m) => (
+                <span
+                  key={m.id}
+                  className="mt-2 flex items-center gap-1.5 rounded-full bg-indigo-50 py-1 pl-2.5 pr-1.5 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200"
+                >
+                  <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0">
+                    Remembered: <span className="font-normal">{m.fact}</span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Dismiss remembered fact: ${m.fact}`}
+                    onClick={() =>
+                      setDismissedMemoryIds((prev) => new Set(prev).add(m.id))
+                    }
+                    className="shrink-0 rounded-full p-0.5 hover:bg-indigo-100"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
               ))}
           </>
         )}

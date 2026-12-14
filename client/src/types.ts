@@ -222,6 +222,15 @@ export interface ChatMessage {
   sources?: DocumentSource[];
   /** Client actions emitted with this reply (PLAY_MEDIA / OPEN_URL / CONFIRM_EMAIL). */
   client_actions?: ClientAction[];
+  /** Memories auto-saved from this turn (rendered as "Remembered" pills). */
+  memoriesSaved?: SavedMemoryRef[];
+}
+
+/** One memory the chat turn created or updated via auto-extraction. */
+export interface SavedMemoryRef {
+  id: string;
+  fact: string;
+  action: 'created' | 'updated';
 }
 
 // ---------------------------------------------------------------------------
@@ -293,6 +302,8 @@ export interface ChatResponse {
   client_actions?: ClientAction[];
   /** Conversation thread this turn belongs to (persistent chat context). */
   threadId?: string;
+  /** Memories auto-saved from this turn (created/updated). */
+  memoriesSaved?: SavedMemoryRef[];
 }
 
 /**
@@ -428,7 +439,7 @@ export interface IntegrationResponse {
 // Memory DTOs (Milestone 4 — match shared/types.ts)
 // ---------------------------------------------------------------------------
 
-/** Memory categories. */
+/** Memory categories (mirrors shared/types.ts incl. 0021 additions). */
 export type MemoryCategory =
   | 'personal_fact'
   | 'user_preference'
@@ -438,7 +449,11 @@ export type MemoryCategory =
   | 'learning_preference'
   | 'work_info'
   | 'recurring_info'
-  | 'other';
+  | 'other'
+  | 'preference'
+  | 'fact'
+  | 'commitment'
+  | 'deadline';
 
 /** Memory lifecycle status. */
 export type MemoryStatus = 'active' | 'needs_review' | 'superseded' | 'expired' | 'deleted';
@@ -461,6 +476,8 @@ export interface Memory {
   /** For needs_review rows: the existing memory this row contradicts. */
   conflict_with: string | null;
   sensitivity: MemorySensitivity;
+  /** Pinned memories sort first and get a retrieval boost. */
+  pinned: boolean;
   extraction_timestamp: string;
   created_at: string;
   updated_at: string;

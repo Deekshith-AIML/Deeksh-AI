@@ -309,6 +309,19 @@ export interface ChatResponse {
   client_actions?: ClientAction[];
   /** Conversation thread this turn belongs to (persistent chat context). */
   threadId?: string;
+  /**
+   * Auto-extracted long-term memories saved from this turn's user message
+   * (created or contradiction-updated). Absent/empty when nothing durable
+   * was extracted. The UI surfaces these as "Remembered" pills.
+   */
+  memoriesSaved?: SavedMemoryRef[];
+}
+
+/** One memory this chat turn created or updated via auto-extraction. */
+export interface SavedMemoryRef {
+  id: string;
+  fact: string;
+  action: 'created' | 'updated';
 }
 
 /**
@@ -355,7 +368,11 @@ export interface ApiError {
 // Memory (Milestone 4)
 // ---------------------------------------------------------------------------
 
-/** Memory categories (mirrors the `memory_category` enum in 0005). */
+/**
+ * Memory categories (mirrors the `memory_category` enum in 0005; the
+ * auto-extraction set — preference/fact/commitment/deadline — was added
+ * by migration 0021).
+ */
 export type MemoryCategory =
   | 'personal_fact'
   | 'user_preference'
@@ -365,7 +382,11 @@ export type MemoryCategory =
   | 'learning_preference'
   | 'work_info'
   | 'recurring_info'
-  | 'other';
+  | 'other'
+  | 'preference'
+  | 'fact'
+  | 'commitment'
+  | 'deadline';
 
 /** Memory lifecycle status (mirrors the CHECK constraint in 0005). */
 export type MemoryStatus =
@@ -397,6 +418,8 @@ export interface Memory {
   /** For needs_review rows: the existing memory this row contradicts. */
   conflict_with: string | null;
   sensitivity: MemorySensitivity;
+  /** Pinned memories sort first in lists and get a retrieval boost (0021). */
+  pinned: boolean;
   extraction_timestamp: string;
   created_at: string;
   updated_at: string;
@@ -409,7 +432,11 @@ export interface MemorySearchHit {
   id: string;
   content: string;
   category: MemoryCategory;
+  /** Raw cosine (vector) similarity in [0, 1]. */
   similarity: number;
+  /** Hybrid score (0.65·vector + 0.35·keyword [+ pinned boost]) when ranked hybrid. */
+  score?: number;
+  pinned?: boolean;
   created_at: string;
 }
 

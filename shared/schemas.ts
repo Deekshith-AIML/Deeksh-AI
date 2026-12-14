@@ -276,6 +276,11 @@ export const MEMORY_CATEGORIES = [
   'work_info',
   'recurring_info',
   'other',
+  // Auto-extraction set (migration 0021 enum values).
+  'preference',
+  'fact',
+  'commitment',
+  'deadline',
 ] as const;
 
 export const memoryCategorySchema = z.enum(MEMORY_CATEGORIES);
@@ -379,6 +384,10 @@ export const memorySearchSchema = z.object({
 /** Schema for updating an existing memory (explicit user correction). */
 export const memoryUpdateSchema = z.object({
   content: z.string().trim().min(1).max(4000).optional(),
+  /** Alias for `content` used by the Memory Manager UI ("fact" text). */
+  fact: z.string().trim().min(1).max(4000).optional(),
+  /** Pin/unpin: pinned memories sort first and get a retrieval boost. */
+  pinned: z.boolean().optional(),
   status: z.enum(['active', 'needs_review', 'expired', 'deleted']).optional(),
   sensitivity: z.enum(['normal', 'sensitive']).optional(),
 });

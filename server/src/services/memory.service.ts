@@ -30,6 +30,7 @@ import {
   embeddingColumnsFor,
 } from './embedding.service.js';
 import { looksLikeCredential } from './credential.guard.js';
+import { tokenize, keywordScore, hybridScore } from './hybrid-search.js';
 import type { Memory, MemoryCategory, MemoryStatus, MemorySearchResponse, IntegrationGrant } from '../../../shared/types.js';
 
 export class MemoryServiceError extends Error {
@@ -61,7 +62,7 @@ export async function retrieveMemories(
      */
     queryText?: string | null;
   } = {},
-): Promise<{ memories: Array<{ id: string; content: string; category: string; similarity: number; created_at: string }>; count: number }> {
+): Promise<{ memories: Array<{ id: string; content: string; category: string; similarity: number; score?: number; pinned?: boolean; created_at: string }>; count: number }> {
   const threshold = options.threshold ?? 0.65;
   const maxResults = options.maxResults ?? 8;
   const queryText = options.queryText?.trim() ? options.queryText.trim() : null;
@@ -75,12 +76,16 @@ export async function retrieveMemories(
   const dimension = resolveIndexDimension(queryEmbedding.length);
   const rpcName = memoryMatchRpc(dimension);
 
-  // Call PostgreSQL function through Supabase RPC
+  // Call PostgreSQL function through Supabase RPC. With a query text we
+  // over-fetch a candidate pool (max 50, the RPC cap) so the JS hybrid
+  // re-rank below can surface exact-keyword hits that vector order alone
+  // would have cut; without one, behavior is pure vector, unchanged.
+  const poolCount = queryText ? Math.min(maxResults * 3, 50) : maxResults;
   const { data, error } = await (client as any).rpc(rpcName, {
     query_embedding: queryEmbedding,
     p_user_id: userId,
     match_threshold: threshold,
-    match_count: maxResults,
+    match_count: poolCount,
     p_category: options.category ?? null,
     p_query_text: queryText,
   } as Record<string, unknown>);
@@ -93,14 +98,65 @@ export async function retrieveMemories(
   }
 
   const rows = Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
-  const memories = rows.map((r) => ({
+  let memories = rows.map((r) => ({
     id: String(r.memory_id ?? r.id ?? ''),
     content: String(r.content ?? ''),
     category: String(r.category ?? 'other'),
     similarity: typeof r.similarity === 'number' ? r.similarity : 0,
     created_at: String(r.created_at ?? ''),
   }));
+
+  // Hybrid re-rank (query-text turns only): 0.65·cosine + 0.35·BM25-style
+  // keyword overlap + pinned boost, so exact roll numbers/dates/codes
+  // and pinned facts outrank merely-similar prose. `similarity` stays the
+  // raw cosine; the blended value is exposed as `score`.
+  if (queryText && memories.length > 0) {
+    const pinnedById = await loadPinnedById(client, userId, memories.map((m) => m.id));
+    const queryTokens = tokenize(queryText);
+    const poolTokens = memories.map((m) => tokenize(m.content));
+    memories = memories
+      .map((m, i) => {
+        const pinned = pinnedById.get(m.id) ?? false;
+        const keyword = keywordScore(queryTokens, poolTokens[i]!, poolTokens);
+        return {
+          ...m,
+          pinned,
+          score: hybridScore(m.similarity, keyword, pinned),
+        };
+      })
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+      .slice(0, maxResults);
+  }
+
   return { memories, count: memories.length };
+}
+
+/**
+ * Best-effort pinned lookup for a hit set (single scoped query). Any
+ * failure (e.g. pre-0021 schema) degrades to "nothing pinned" — ranking
+ * must never break retrieval.
+ */
+async function loadPinnedById(
+  client: SupabaseClient,
+  userId: string,
+  ids: string[],
+): Promise<Map<string, boolean>> {
+  const map = new Map<string, boolean>();
+  if (ids.length === 0) return map;
+  try {
+    const { data, error } = await client
+      .from('memories')
+      .select('id, pinned')
+      .eq('user_id', userId)
+      .in('id', ids);
+    if (error || !Array.isArray(data)) return map;
+    for (const row of data as Array<{ id?: unknown; pinned?: unknown }>) {
+      map.set(String(row.id ?? ''), row.pinned === true);
+    }
+  } catch {
+    return map;
+  }
+  return map;
 }
 
 // ---------------------------------------------------------------------------
@@ -230,6 +286,7 @@ async function createMemoryInternal(
     // Only the two creation-valid statuses exist here; superseded/expired/
     // deleted are transition states applied later (never at insert).
     status: input.status === 'needs_review' ? 'needs_review' : 'active',
+    pinned: false,
     conflict_with: input.conflictWith ?? null,
     extraction_timestamp: new Date().toISOString(),
     embedding_provider: activeSpace.provider,
@@ -288,6 +345,55 @@ export async function checkConflict(
     return { isDuplicate: false, isConflict: true, existing: await getMemoryById(client, userId, existing.id) };
   }
   return { isDuplicate: false, isConflict: false };
+}
+
+/**
+ * Edit a memory's text and/or pinned flag (Memory Manager).
+ *
+ * Text edits RE-EMBED the new content into the active dimension-scoped
+ * columns (a text-only update would leave a stale vector that still
+ * matches the OLD wording) and refresh `content_summary`/`updated_at`.
+ * Pin toggles touch only `pinned`/`updated_at`. Returns null when the
+ * memory does not exist for this user.
+ */
+export async function updateMemoryContent(
+  client: SupabaseClient,
+  userId: string,
+  id: string,
+  input: { content?: string; pinned?: boolean; status?: MemoryStatus; sensitivity?: string },
+): Promise<Memory | null> {
+  const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (input.pinned !== undefined) updates.pinned = input.pinned;
+  if (input.status !== undefined) updates.status = input.status;
+  if (input.sensitivity !== undefined) updates.sensitivity = input.sensitivity;
+
+  if (input.content !== undefined) {
+    const content = input.content.trim();
+    if (input.sensitivity === 'credential' || looksLikeCredential(content)) {
+      throw new MemoryServiceError('Credential information cannot be stored as a memory.', 'CREDENTIAL_BLOCKED');
+    }
+    const embedding = await embed(content, { role: 'document' });
+    const activeSpace = getActiveSpace();
+    assertStorableInIndex(
+      { vector: embedding, provider: activeSpace.provider, model: activeSpace.model, dimension: embedding.length },
+      activeSpace,
+    );
+    updates.content = content;
+    updates.content_summary = content.slice(0, 200) + (content.length > 200 ? '...' : '');
+    Object.assign(updates, embeddingColumnsFor(embedding));
+    updates.embedding_provider = activeSpace.provider;
+    updates.embedding_model_version = activeSpace.model;
+  }
+
+  const { data, error } = await client
+    .from('memories')
+    .update(updates)
+    .eq('id', id)
+    .eq('user_id', userId)
+    .select()
+    .maybeSingle();
+  if (error) throw new MemoryServiceError(`Failed to update memory: ${error.message}`, error.code);
+  return (data as Memory | null) ?? null;
 }
 
 export async function getMemoryById(client: SupabaseClient, userId: string, id: string): Promise<Memory | null> {

@@ -75,6 +75,10 @@ const CATEGORY_PHRASES: Record<MemoryCategory, string> = {
   work_info: 'information about my current workplace and responsibilities',
   recurring_info: 'a recurring weekly routine or habit',
   other: 'a miscellaneous note I asked you to remember',
+  preference: 'a stated preference I asked the assistant to note',
+  fact: 'a durable personal fact I mentioned in passing',
+  commitment: 'a commitment I made about upcoming work',
+  deadline: 'a deadline approaching for an assignment',
 };
 
 function buildSeedMemory(i: number): SeedMemory {

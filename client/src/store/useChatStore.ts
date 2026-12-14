@@ -270,6 +270,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 isLoading: false,
                 sources: data.sources,
                 client_actions: data.client_actions,
+                memoriesSaved: data.memoriesSaved,
               }
             : m,
         ),
