@@ -2,10 +2,11 @@
  * src/components/LandingPage.tsx
  * ------------------------------
  * Public product landing page for unauthenticated visitors at `/`.
- * Static, token-styled, zero data fetching: navbar (DEEKSH AI monogram,
- * anchor links, theme switcher, Sign In / Get Started), hero with a
- * decorative workspace preview, a 6-card features grid, a 3-step
- * "How It Works" strip, an architecture section, and a footer.
+ * Static, token-styled ([data-theme] palette), zero data fetching:
+ * navbar, hero (BYOK pill + CTAs + decorative .brief-surface preview),
+ * a symmetric 4-card capability Bento grid mirroring the real system
+ * (auto-memory, hybrid RAG, BYOK/local fallback, brief + voice), a
+ * 3-step "How It Works" strip, an architecture section, and a footer.
  *
  * Authenticated users never see this — page.tsx renders the workspace
  * for them instead.
@@ -14,90 +15,68 @@
 'use client';
 
 import Link from 'next/link';
-import {
-  ArrowRight,
-  BookOpen,
-  Brain,
-  Command,
-  Globe,
-  ListTodo,
-  Mail,
-  Play,
-  Sparkles,
-} from 'lucide-react';
+import { ArrowRight, BookOpen, Brain, KeyRound, Play, Sun } from 'lucide-react';
 import LogoMark from '@/components/LogoMark';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 
 const FEATURES: Array<{ Icon: typeof Brain; title: string; description: string }> = [
   {
     Icon: Brain,
-    title: 'Persistent AI Chat & Memory',
+    title: 'Memory That Learns',
     description:
-      'Rolling thread context and long-term memory recall, so the assistant remembers across reloads and long sessions.',
+      'Durable facts auto-extracted from chat, contradictions resolved — pin, edit, or delete everything in Memory Manager.',
   },
   {
     Icon: BookOpen,
-    title: 'Local Document & Note RAG',
+    title: 'Hybrid Knowledge RAG',
     description:
-      'Save notes with /note and ask with /ask — grounded [N#] answers from your own knowledge base, embedded locally at 768-d.',
+      'Upload 📎 .pdf/.txt/.md/.csv or /learn a URL — Vector + BM25 search finds exact codes, dates, and terms.',
   },
   {
-    Icon: ListTodo,
-    title: 'Smart Kanban & Pomodoro Focus Studio',
+    Icon: KeyRound,
+    title: 'Your Key, Local Fallback',
     description:
-      'A reactive board synced with chat, daily briefings, and a 25-minute focus timer tied directly to task cards.',
+      'Bring your own free Gemini key (stored only in your browser) with automatic local Ollama fallback.',
   },
   {
-    Icon: Mail,
-    title: 'Automated Email Reminders',
+    Icon: Sun,
+    title: 'Daily Brief & Voice',
     description:
-      'Chat-native reminders delivered by email with retries, rescheduling, and one-click cleanup.',
-  },
-  {
-    Icon: Globe,
-    title: 'Keyless Web Search & YouTube Player',
-    description:
-      'Live web answers with [S#] citations and an embedded mini-player — no API keys, no cost.',
-  },
-  {
-    Icon: Command,
-    title: 'Command Palette (Ctrl+K)',
-    description:
-      'Jump to any task, thread, or quick action from your keyboard in milliseconds.',
+      'A time-aware Bento brief, cited web search, tasks & reminders — plus hands-free 🎤 voice input.',
   },
 ];
 
 const STEPS: Array<{ title: string; description: string }> = [
   {
     title: 'Create Your Workspace',
-    description: 'Sign up in seconds and land in your private command center — no credit card, no cloud bill.',
+    description: 'Sign up free and land in your command center — chat, tasks, notes, and memory in one place.',
   },
   {
-    title: 'Add Notes, Tasks & Reminders',
-    description: 'Drop in tasks, notes, and text files. Everything stays local-first on your own Postgres + pgvector stack.',
+    title: 'Import & Remember',
+    description: 'Upload files with 📎, /learn a web page, or just talk — durable facts are extracted automatically.',
   },
   {
-    title: 'Command Everything via Chat or Ctrl+K',
-    description: 'Ask questions, play music, search the web, or open the palette — the assistant orchestrates it all.',
+    title: "Start With Today's Brief",
+    description: 'Your Bento brief surfaces due tasks and memory nudges — tap a chip, type, or speak with 🎤.',
   },
 ];
 
 const ARCHITECTURE: Array<{ title: string; description: string }> = [
   {
     title: 'Next.js + React Client',
-    description: 'Executive workspace UI: chat, Kanban, knowledge drawer, command palette, and focus studio.',
+    description: 'Workspace UI: chat with voice 🎤, Kanban, Today’s Brief, Memory Manager, and knowledge import.',
   },
   {
-    title: 'Express API + Supervised Worker',
-    description: 'Tool-calling chat, slash-command fast paths, reminder/extraction schedulers with heartbeats.',
+    title: 'Express API + Worker',
+    description: 'Tool-calling chat, slash fast paths (/learn, /ask, /todo), and supervised schedulers with heartbeats.',
   },
   {
     title: 'PostgreSQL + pgvector',
-    description: 'Threads, tasks, memories, documents, and notes — Row Level Security on every user table.',
+    description: 'Threads, tasks, memories, and knowledge — hybrid Vector + BM25 retrieval, RLS on every table.',
   },
   {
-    title: 'Local Ollama AI',
-    description: '768-d embeddings and chat via mistral/embeddinggemma on your machine. $0 per token.',
+    title: 'Gemini BYOK + Local Ollama',
+    description: 'Your free Gemini key never leaves the browser; without one, local Ollama serves chat + embeddings.',
   },
 ];
 
@@ -106,7 +85,7 @@ function WorkspacePreview() {
   return (
     <div
       aria-hidden="true"
-      className="overflow-hidden rounded-2xl border border-line bg-elevated text-left shadow-elevated"
+      className="brief-surface overflow-hidden rounded-2xl text-left shadow-elevated"
     >
       <div className="flex items-center gap-1.5 border-b border-line px-4 py-2.5">
         <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
@@ -194,16 +173,15 @@ export function LandingPage() {
         {/* ------------------------------------------------------------ Hero */}
         <section className="mx-auto max-w-6xl px-4 pb-16 pt-16 text-center sm:px-6 sm:pt-24">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-elevated px-3 py-1 text-xs font-medium text-ink2">
-            <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-            Local • $0 Cost • No API keys required
+            <KeyRound className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+            BYOK Gemini · Local Ollama fallback · Free to start
           </span>
           <h1 className="mx-auto mt-6 max-w-3xl text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
             Your Private, Zero-Cost AI Command Center
           </h1>
           <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-ink2">
-            DEEKSH AI turns your notes, tasks, and documents into a living workspace:
-            local-first 768-d RAG, smart task orchestration, and automated email
-            reminders — all running on your own machine.
+            Chat that remembers, notes it can quote, and a brief that plans your day —
+            private by design, on your own machine.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link
@@ -230,13 +208,13 @@ export function LandingPage() {
           <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
             <h2 className="text-center text-2xl font-bold tracking-tight">Everything in one workspace</h2>
             <p className="mx-auto mt-2 max-w-xl text-center text-sm text-ink2">
-              Chat, tasks, notes, reminders, memory, and media — orchestrated by one assistant.
+              Memory, knowledge, your own key, and a proactive brief — one assistant.
             </p>
-            <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-10 grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {FEATURES.map(({ Icon, title, description }) => (
                 <article
                   key={title}
-                  className="rounded-2xl border border-line bg-elevated p-5 shadow-card transition-all hover:-translate-y-0.5 hover:shadow-elevated"
+                  className="flex h-full flex-col rounded-2xl border border-line bg-elevated p-5 shadow-card transition-all hover:-translate-y-0.5 hover:shadow-elevated"
                 >
                   <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-accentsoft text-accent">
                     <Icon className="h-5 w-5" aria-hidden="true" />
@@ -252,11 +230,11 @@ export function LandingPage() {
         {/* ---------------------------------------------------- How It Works */}
         <section id="how-it-works" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
           <h2 className="text-center text-2xl font-bold tracking-tight">How It Works</h2>
-          <div className="mt-10 grid gap-4 md:grid-cols-3">
+          <div className="mt-10 grid items-stretch gap-4 md:grid-cols-3">
             {STEPS.map((step, i) => (
               <article
                 key={step.title}
-                className="rounded-2xl border border-line bg-elevated p-5 shadow-card"
+                className="h-full rounded-2xl border border-line bg-elevated p-5 shadow-card"
               >
                 <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-accent font-mono text-sm font-bold text-white shadow-glow tabular-nums">
                   {i + 1}
@@ -275,9 +253,9 @@ export function LandingPage() {
             <p className="mx-auto mt-2 max-w-xl text-center text-sm text-ink2">
               Local-first and private by design — your data never leaves your machine.
             </p>
-            <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-10 grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {ARCHITECTURE.map((item) => (
-                <article key={item.title} className="rounded-2xl border border-line bg-elevated p-5 shadow-card">
+                <article key={item.title} className="h-full rounded-2xl border border-line bg-elevated p-5 shadow-card">
                   <h3 className="text-sm font-semibold">{item.title}</h3>
                   <p className="mt-1 text-sm leading-relaxed text-ink2">{item.description}</p>
                 </article>
@@ -294,7 +272,7 @@ export function LandingPage() {
             <LogoMark className="h-6 w-6" />
             <span className="text-sm font-semibold">DEEKSH AI</span>
           </span>
-          <span className="text-xs text-muted">Local • $0 Cost</span>
+          <span className="text-xs text-muted">BYOK Gemini · Local fallback · Private by design</span>
           <nav className="ml-auto flex items-center gap-4 text-sm font-medium text-ink2" aria-label="Footer">
             <Link href="/login" className="hover:text-ink">Sign In</Link>
             <Link href="/register" className="hover:text-ink">Get Started Free</Link>

@@ -3,8 +3,11 @@
  * -----------------------------------------
  * Public landing page tests (unauthenticated `/`):
  *   - navbar: DEEKSH AI brand, anchor links, Sign In + Get Started Free
- *   - hero headline + CTA
- *   - 6 feature cards, 3-step How It Works, footer links
+ *   - hero headline + BYOK pill + CTA (no stale "no API keys" claims)
+ *   - 4 symmetric capability cards mirroring the real system
+ *     (auto-memory, hybrid RAG, BYOK/local fallback, brief + voice)
+ *   - 3-step How It Works, architecture, footer links
+ *   - renders under light/dark/midnight [data-theme] with .brief-surface
  */
 
 import { describe, it, expect } from 'vitest';
@@ -36,29 +39,53 @@ describe('LandingPage (public /)', () => {
     expect(
       screen.getByRole('heading', { name: /Your Private, Zero-Cost AI Command Center/ }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/local-first 768-d RAG/i)).toBeInTheDocument();
+    expect(screen.getByText(/Chat that remembers, notes it can quote/i)).toBeInTheDocument();
+    // BYOK is a current, first-class capability — the old stale claims go.
+    expect(screen.getByText(/BYOK Gemini · Local Ollama fallback · Free to start/)).toBeInTheDocument();
+    expect(screen.queryByText(/No API keys required/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/mistral/i)).not.toBeInTheDocument();
   });
 
-  it('renders all six feature cards', () => {
+  it('renders the four symmetric capability cards with current-system copy', () => {
     render(<LandingPage />);
 
     for (const title of [
-      'Persistent AI Chat & Memory',
-      'Local Document & Note RAG',
-      'Smart Kanban & Pomodoro Focus Studio',
-      'Automated Email Reminders',
-      'Keyless Web Search & YouTube Player',
-      'Command Palette (Ctrl+K)',
+      'Memory That Learns',
+      'Hybrid Knowledge RAG',
+      'Your Key, Local Fallback',
+      'Daily Brief & Voice',
     ]) {
       expect(screen.getByText(title)).toBeInTheDocument();
     }
+    expect(screen.getAllByText(/Memory Manager/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Vector \+ BM25/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/\/learn a URL/)).toBeInTheDocument();
+    expect(screen.getByText(/local Ollama fallback/)).toBeInTheDocument();
+    expect(screen.getByText(/voice input/)).toBeInTheDocument();
   });
 
   it('renders the 3-step How It Works strip', () => {
     render(<LandingPage />);
 
     expect(screen.getByText('Create Your Workspace')).toBeInTheDocument();
-    expect(screen.getByText('Add Notes, Tasks & Reminders')).toBeInTheDocument();
-    expect(screen.getByText('Command Everything via Chat or Ctrl+K')).toBeInTheDocument();
+    expect(screen.getByText('Import & Remember')).toBeInTheDocument();
+    expect(screen.getByText("Start With Today's Brief")).toBeInTheDocument();
   });
+
+  it.each(['light', 'dark', 'midnight'])(
+    'renders cohesively under the %s theme (.brief-surface present)',
+    (theme) => {
+      document.documentElement.setAttribute('data-theme', theme);
+      try {
+        const { container } = render(<LandingPage />);
+        expect(
+          screen.getByRole('heading', { name: /Your Private, Zero-Cost AI Command Center/ }),
+        ).toBeInTheDocument();
+        expect(container.querySelector('.brief-surface')).not.toBeNull();
+        expect(screen.getByText('Memory That Learns')).toBeInTheDocument();
+      } finally {
+        document.documentElement.removeAttribute('data-theme');
+      }
+    },
+  );
 });
