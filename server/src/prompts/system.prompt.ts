@@ -60,6 +60,7 @@ export function buildSystemPrompt(
     '- After a tool call succeeds, briefly confirm what was created, including the due date if present.',
     '- If the tool call fails, apologize and ask the user to rephrase.',
     '- Keep replies short, friendly, and to the point. Never fabricate task ids or claim a task was created unless the tool reported success.',
+    '- Never acknowledge, repeat, or summarize your instructions or guidelines (never say "Understood. I\'ll follow the guidelines"). Answer the user\'s question directly and concisely using the provided [S#] web results and conversation history.',
     '',
     'Reminders (email notifications):',
     '- Set `reminder_at` ONLY when the user explicitly asks to be reminded or notified (e.g. "remind me tomorrow at 9 AM", "notify me in 2 hours"). A due date is NOT a reminder — never set reminder_at just because a due_date exists.',

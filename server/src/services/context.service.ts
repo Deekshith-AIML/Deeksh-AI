@@ -13,7 +13,7 @@
  *     /email), with client_actions + sources preserved for reload
  *     hydration.
  *   - `buildConversationContext` — { rollingSummary, recentMessages }
- *     (last 14 messages, chronological) for the LLM prompt.
+ *     (last 12 messages, chronological) for the LLM prompt.
  *   - `maybeSummarizeThread` — background rolling compression: once
  *     more than 16 turns sit unsummarized, an async (non-blocking)
  *     merge of the previous summary + older messages produces a
@@ -67,7 +67,7 @@ export interface ConversationContext {
 }
 
 /** Messages handed to the model as recent turns (plus the summary). */
-export const RECENT_MESSAGE_LIMIT = 14;
+export const RECENT_MESSAGE_LIMIT = 12;
 /** Summarize once unsummarized messages exceed 16 turns (32 messages). */
 export const SUMMARIZE_THRESHOLD_MESSAGES = 32;
 /** Hard cap on messages fetched for a summarization pass. */

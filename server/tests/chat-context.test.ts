@@ -212,6 +212,78 @@ describe('persistent chat context (HTTP)', () => {
     expect((await request(app).get('/api/chat/history')).status).toBe(401);
     expect((await request(app).post('/api/chat/threads').send({})).status).toBe(401);
   });
+
+  it('retains context: slash search turn + follow-up question on the same thread', async () => {
+    // Tavily-shaped stub for the /search slash turn.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('api.tavily.com')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              results: [
+                {
+                  title: 'Pushpa: The Rule',
+                  url: 'https://example.com/pushpa-2',
+                  content: 'Allu Arjun returns in Pushpa 2, directed by Sukumar.',
+                },
+                {
+                  title: 'Ala Vaikunthapurramuloo',
+                  url: 'https://example.com/ala',
+                  content: 'Allu Arjun starrer directed by Trivikram Srinivas.',
+                },
+              ],
+            }),
+            text: async () => '',
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+      }),
+    );
+
+    // Turn 1: slash web-search (no LLM).
+    const turn1 = await request(app)
+      .post('/api/chat')
+      .set(auth())
+      .send({ message: '/search top films of Allu Arjun' });
+    expect(turn1.status).toBe(200);
+    expect(turn1.body.reply).toContain('Pushpa: The Rule');
+    const threadId = turn1.body.threadId as string;
+    expect(threadId).toBeTruthy();
+    expect(openaiCreate).not.toHaveBeenCalled();
+
+    // Turn 2: follow-up referencing turn 1 — the model must RECEIVE turn 1.
+    openaiCreate.mockResolvedValue(
+      assistantReply('Pushpa: The Rule was directed by Sukumar.'),
+    );
+    const turn2 = await request(app)
+      .post('/api/chat')
+      .set(auth())
+      .send({ message: 'which of those was directed by Sukumar?', threadId });
+
+    expect(turn2.status).toBe(200);
+    expect(turn2.body.threadId).toBe(threadId);
+    expect(turn2.body.reply).toContain('Sukumar');
+    expect(openaiCreate).toHaveBeenCalledTimes(1);
+
+    const args = openaiCreate.mock.calls[0]![0] as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const joined = args.messages.map((m) => `${m.role}: ${m.content}`).join('\n');
+    expect(joined).toContain('/search top films of Allu Arjun');
+    expect(joined).toContain('Pushpa: The Rule');
+
+    // Full transcript persisted under the thread (reload-safe).
+    const history = await request(app)
+      .get('/api/chat/history')
+      .query({ threadId })
+      .set(auth());
+    expect(history.body.messages).toHaveLength(4);
+    expect(history.body.messages[2].content).toBe('which of those was directed by Sukumar?');
+    expect(history.body.messages[3].content).toContain('Sukumar');
+  });
 });
 
 describe('context.service — windowing', () => {
@@ -233,7 +305,7 @@ describe('context.service — windowing', () => {
 
     expect(ctx.rollingSummary).toBe('Earlier: user likes tea.');
     expect(ctx.recentMessages).toHaveLength(RECENT_MESSAGE_LIMIT);
-    expect(ctx.recentMessages[0]!.content).toBe('message 6');
+    expect(ctx.recentMessages[0]!.content).toBe('message 8');
     expect(ctx.recentMessages[RECENT_MESSAGE_LIMIT - 1]!.content).toBe('message 19');
   });
 });
@@ -265,8 +337,8 @@ describe('context.service — rolling summarization', () => {
 
     expect(did).toBe(true);
     expect(thread.rolling_summary).toContain('User prefers tea');
-    // Summarized everything except the last 14 → watermark at msg-29 (44-14-1).
-    expect(thread.summarized_through_id).toBe('msg-29');
+    // Summarized everything except the last 12 → watermark at msg-31 (44-12-1).
+    expect(thread.summarized_through_id).toBe('msg-31');
 
     // The summarization prompt merged the previous summary + new messages.
     const args = openaiCreate.mock.calls[0]![0] as { messages: Array<{ content: string }> };

@@ -159,3 +159,63 @@ describe('"New Chat" thread reset', () => {
     expect((chatCall![1] as Record<string, unknown>).threadId).toBe(NEW_THREAD);
   });
 });
+
+describe('thread continuity across turns', () => {
+  function chatThreadGets(): number {
+    return apiMock.get.mock.calls.filter((c) =>
+      String(c[0]).startsWith('/chat/threads'),
+    ).length;
+  }
+
+  it('turn 1 adopts threadId + persists + refreshes threads; turns 2-3 send it', async () => {
+    apiMock.get.mockImplementation((url: string) => {
+      if (String(url).startsWith('/chat/threads')) {
+        return Promise.resolve({
+          data: {
+            threads: [
+              {
+                id: 't-123',
+                title: 'hello',
+                created_at: '2026-12-13T00:00:00.000Z',
+                updated_at: '2026-12-13T00:01:00.000Z',
+              },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: { reminders: [] } });
+    });
+    apiMock.post.mockResolvedValue({
+      data: { reply: 'ok', model: 'test', threadId: 't-123' },
+    });
+
+    // Store-level flow (no mount → no hydration interference).
+    await useChatStore.getState().sendMessage('first');
+
+    expect(useChatStore.getState().threadId).toBe('t-123');
+    expect(window.localStorage.getItem('activeThreadId')).toBe('t-123');
+    // Adoption refreshed the saved-threads list.
+    expect(chatThreadGets()).toBeGreaterThanOrEqual(1);
+
+    await useChatStore.getState().sendMessage('second');
+    await useChatStore.getState().sendMessage('third');
+
+    const chatBodies = apiMock.post.mock.calls
+      .filter((c) => c[0] === '/chat')
+      .map((c) => c[1] as Record<string, unknown>);
+    expect(chatBodies).toHaveLength(3);
+    expect(chatBodies[1]!.threadId).toBe('t-123');
+    expect(chatBodies[2]!.threadId).toBe('t-123');
+  });
+
+  it('startNewThread refreshes the threads list after creating one', async () => {
+    apiMock.get.mockResolvedValue({ data: { threads: [] } });
+    apiMock.post.mockResolvedValue({ data: { threadId: 't-new' } });
+
+    await useChatStore.getState().startNewThread();
+
+    expect(useChatStore.getState().threadId).toBe('t-new');
+    expect(window.localStorage.getItem('activeThreadId')).toBe('t-new');
+    expect(chatThreadGets()).toBeGreaterThanOrEqual(1);
+  });
+});

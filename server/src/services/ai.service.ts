@@ -957,7 +957,9 @@ async function executeWebSearch(rawArgs: string): Promise<ToolDispatchOutcome> {
     content: JSON.stringify({
       success: true,
       query: query.trim(),
-      results: `Web search results:\n${lines.join('\n')}`,
+      // Compact [S#] lines only — no instructional framing for the model
+      // to echo back (mistral parrots headers like "Web search results:").
+      results: lines.join('\n'),
     }),
   };
 }
@@ -1924,7 +1926,7 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
     role: 'tool',
     tool_call_id: 'call_demo5',
     content:
-      '{"success":true,"query":"latest TypeScript news","results":"Web search results:\\n[S1] TypeScript 6.0 released (https://example.com/ts6): TypeScript 6.0 ships faster builds and new infer helpers.\\n[S2] Weekly dev news (https://example.com/news): The TypeScript team announced the 6.0 roadmap."}',
+      '{"success":true,"query":"latest TypeScript news","results":"[S1] TypeScript 6.0 released (https://example.com/ts6): TypeScript 6.0 ships faster builds and new infer helpers.\\n[S2] Weekly dev news (https://example.com/news): The TypeScript team announced the 6.0 roadmap."}',
   } as ChatCompletionMessageParam,
   { role: 'assistant', content: 'TypeScript 6.0 has been released with faster builds and new infer helpers [S1]. The team also published the 6.0 roadmap this week [S2].' },
   { role: 'user', content: 'Play some lofi beats' },

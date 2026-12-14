@@ -246,10 +246,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
       clearTimeout(stageTimer);
       set({ chatStage: 'finalizing' });
       // Adopt the server-resolved thread (first turn / stale id recovery)
-      // and persist it for reloads.
+      // and persist it for reloads; refresh the thread list so the new
+      // thread shows up in the sidebar/switcher immediately.
       if (data.threadId) {
         persistThreadId(data.threadId);
         set({ threadId: data.threadId });
+        void get().loadThreads();
       }
       set((state) => ({
         messages: state.messages.map((m) =>
@@ -344,6 +346,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           chatStage: null,
           error: null,
         });
+        void get().loadThreads();
         return;
       }
     } catch (err) {
