@@ -24,7 +24,9 @@ export const API_BASE_URL =
 /** Shared Axios instance used by all Zustand stores. */
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 60_000, // AI responses can take a while
+  // 180s: local LLM cold-starts (Ollama model load) + web-search synthesis
+  // routinely exceed 60s; failing fast there killed healthy chat turns.
+  timeout: 180_000,
   headers: {
     'Content-Type': 'application/json',
   },

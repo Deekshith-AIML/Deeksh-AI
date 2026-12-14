@@ -229,6 +229,23 @@ describe('createCompletionWithFallback routing (P6)', () => {
     expect(out.choices[0]?.message?.content).toBe('local reply');
   });
 
+  it('ollama calls carry keep_alive=30m and a bounded max_tokens (warm model)', async () => {
+    vi.stubEnv('LLM_PROVIDER', 'auto');
+    vi.stubEnv('NODE_ENV', 'development');
+    openaiCreate
+      .mockRejectedValueOnce(
+        Object.assign(new Error('400 status code (no body)'), { status: 400 }),
+      )
+      .mockResolvedValueOnce(assistantReply('local reply'));
+
+    await createCompletionWithFallback(CHAT_PARAMS);
+
+    // Second call is the Ollama fallback.
+    const ollamaParams = openaiCreate.mock.calls[1]![0] as Record<string, unknown>;
+    expect(ollamaParams.keep_alive).toBe('30m');
+    expect(ollamaParams.max_tokens).toBe(1024);
+  });
+
   it('LLM_PROVIDER=mock outside test performs no provider call at all', async () => {
     vi.stubEnv('LLM_PROVIDER', 'mock');
     vi.stubEnv('NODE_ENV', 'development');

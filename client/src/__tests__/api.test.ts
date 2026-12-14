@@ -122,6 +122,8 @@ describe('api.ts — bearer token attachment', () => {
     expect(getHeader(captured!, 'x-user-id')).toBeUndefined();
     expect(captured!.baseURL).toBe(API_BASE_URL);
     expect(captured!.url).toBe('/tasks');
+    // 180s budget: local LLM cold-starts + web synthesis exceed 60s.
+    expect(captured!.timeout).toBe(180_000);
   });
 
   it('omits Authorization entirely when there is no session', async () => {

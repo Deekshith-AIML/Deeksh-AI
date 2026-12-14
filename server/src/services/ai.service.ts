@@ -1267,7 +1267,12 @@ async function createCompletionWithProvider(
     const result = await client.chat.completions.create({
       ...params,
       model,
-    });
+      // Local Ollama: keep the model resident for 30m so follow-up turns
+      // never pay a cold reload after idle, and bound reply length.
+      ...(provider === 'ollama'
+        ? { keep_alive: '30m', max_tokens: params.max_tokens ?? 1024 }
+        : {}),
+    } as CompletionParams);
     lastUsedProvider = provider;
     return result as OpenAI.Chat.ChatCompletion;
   } catch (err) {

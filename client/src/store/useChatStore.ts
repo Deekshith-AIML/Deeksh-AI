@@ -234,12 +234,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
       //    the Axios interceptor); the body contains the message plus any
       //    selected document ids for Knowledge Base scoping.
       const selectedDocIds = useDocumentStore.getState().selectedIds;
-      const { data } = await api.post<ChatResponse>('/chat', {
-        message: trimmed,
-        document_ids: selectedDocIds.length > 0 ? selectedDocIds : undefined,
-        use_documents: selectedDocIds.length > 0 ? true : undefined,
-        threadId: get().threadId ?? undefined,
-      });
+      const { data } = await api.post<ChatResponse>(
+        '/chat',
+        {
+          message: trimmed,
+          document_ids: selectedDocIds.length > 0 ? selectedDocIds : undefined,
+          use_documents: selectedDocIds.length > 0 ? true : undefined,
+          threadId: get().threadId ?? undefined,
+        },
+        // Local LLM turns (cold start + tool rounds) need headroom beyond
+        // the shared instance default shape — pin it explicitly here.
+        { timeout: 180_000 },
+      );
 
       // 3. Reply received → finalizing stage while we swap the bubble and
       //    refresh the board/reminders, then back to idle.
