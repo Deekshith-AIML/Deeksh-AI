@@ -33,6 +33,7 @@ import documentRoutes from './routes/document.routes.js';
 import approvalRoutes from './routes/approval.routes.js';
 import emailRoutes from './routes/email.routes.js';
 import knowledgeRoutes from './routes/knowledge.routes.js';
+import settingsRoutes from './routes/settings.routes.js';
 import healthRoutes from './routes/health.routes.js';
 import { AuthError } from './services/auth.service.js';
 import { AiServiceError } from './services/ai.service.js';
@@ -66,7 +67,8 @@ export function createApp(): Express {
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       // `x-user-id` intentionally NOT allowed: it is no longer a trusted
       // (or even read) identity vector.
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      // X-Gemini-Api-Key carries the per-request BYOK key (never stored).
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Gemini-Api-Key'],
       maxAge: 600,
     }),
   );
@@ -106,6 +108,7 @@ export function createApp(): Express {
   app.use('/api/approvals', approvalRoutes);
   app.use('/api/email', emailRoutes);
   app.use('/api/knowledge', knowledgeRoutes);
+  app.use('/api/settings', settingsRoutes);
 
   // 404 handler for unmatched routes.
   app.use((req: Request, res: Response) => {

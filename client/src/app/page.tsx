@@ -38,6 +38,7 @@ import LogoMark from '@/components/LogoMark';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 import WorkspaceTabs from '@/components/WorkspaceTabs';
 import SidebarThreadList from '@/components/SidebarThreadList';
+import ApiKeySettings from '@/components/ApiKeySettings';
 import LandingPage from '@/components/LandingPage';
 import { buildDigestMarkdown, digestFileName } from '@/lib/digest';
 import { cn } from '@/lib/utils';
@@ -176,6 +177,9 @@ function Dashboard() {
         )}
 
         <div className="mt-auto border-t border-line p-2">
+          <div className="mb-1">
+            <ApiKeySettings collapsed={sidebarCollapsed} />
+          </div>
           <button
             type="button"
             onClick={toggleSidebar}

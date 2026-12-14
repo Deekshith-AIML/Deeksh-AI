@@ -16,6 +16,7 @@
 
 import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { getSupabase } from './supabase';
+import { getStoredGeminiApiKey, GEMINI_API_KEY_HEADER } from './byok';
 
 /** Backend API base URL. Override with NEXT_PUBLIC_API_URL for deployments. */
 export const API_BASE_URL =
@@ -44,6 +45,14 @@ api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
     const token = data.session?.access_token;
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
+    }
+    // BYOK: attach the user's own Gemini key (stored only in this
+    // browser's localStorage) so the backend uses it for this request's
+    // Gemini calls instead of the shared server key. Read per-request
+    // so saving/clearing takes effect immediately.
+    const geminiApiKey = getStoredGeminiApiKey();
+    if (geminiApiKey) {
+      config.headers[GEMINI_API_KEY_HEADER] = geminiApiKey;
     }
   } catch {
     // Not configured / no session: send the request without a token; the

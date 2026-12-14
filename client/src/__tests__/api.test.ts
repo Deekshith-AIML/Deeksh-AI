@@ -152,6 +152,48 @@ describe('api.ts — bearer token attachment', () => {
   });
 });
 
+describe('api.ts — BYOK Gemini header attachment', () => {
+  beforeEach(() => {
+    captured = undefined;
+    nextError = undefined;
+    nextData = {};
+    getSessionMock.mockReset().mockResolvedValue({ data: { session: null }, error: null });
+    signOutMock.mockReset().mockResolvedValue(undefined);
+    installAdapter();
+    window.localStorage.removeItem('deeksh_gemini_api_key');
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem('deeksh_gemini_api_key');
+    vi.restoreAllMocks();
+  });
+
+  it('attaches X-Gemini-Api-Key when a BYOK key is stored', async () => {
+    window.localStorage.setItem('deeksh_gemini_api_key', 'AIzaStoredKey1234567890');
+
+    await api.post('/chat', { message: 'hi' });
+
+    expect(getHeader(captured!, 'X-Gemini-Api-Key')).toBe('AIzaStoredKey1234567890');
+  });
+
+  it('omits the header when no BYOK key is stored', async () => {
+    await api.post('/chat', { message: 'hi' });
+
+    expect(getHeader(captured!, 'X-Gemini-Api-Key')).toBeUndefined();
+  });
+
+  it('reflects clearing immediately (read per-request, not cached)', async () => {
+    window.localStorage.setItem('deeksh_gemini_api_key', 'AIzaStoredKey1234567890');
+    await api.post('/chat', { message: 'one' });
+    expect(getHeader(captured!, 'X-Gemini-Api-Key')).toBeDefined();
+
+    captured = undefined;
+    window.localStorage.removeItem('deeksh_gemini_api_key');
+    await api.post('/chat', { message: 'two' });
+    expect(getHeader(captured!, 'X-Gemini-Api-Key')).toBeUndefined();
+  });
+});
+
 describe('api.ts — error sanitization', () => {
   beforeEach(() => {
     captured = undefined;

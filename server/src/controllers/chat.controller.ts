@@ -33,6 +33,7 @@ import {
   isFactualFollowUp,
   buildContextualSearchQuery,
 } from '../services/intent.service.js';
+import { GEMINI_API_KEY_HEADER, normalizeGeminiApiKey } from '../services/byok.service.js';
 import {
   parseSlashCommand,
   executeSlashCommand,
@@ -54,6 +55,12 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
       return;
     }
     const userMessage = parsed.data.message;
+
+    // BYOK: optional per-request Gemini key from the x-gemini-api-key
+    // header. Used for this request's Gemini calls ONLY — never logged,
+    // never persisted (not in messages/threads/memory). Malformed values
+    // normalize to null and the server key / Ollama path applies.
+    const byokGeminiApiKey = normalizeGeminiApiKey(req.get(GEMINI_API_KEY_HEADER));
 
     // 3. Persist the user's message to the legacy store (best-effort;
     //    its id is the provenance anchor for memory extraction/tools).
@@ -164,6 +171,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
           documentIds: parsed.data.document_ids,
           useDocuments: parsed.data.use_documents,
           ...(knowledgeContext ? { knowledgeContext } : {}),
+          ...(byokGeminiApiKey ? { geminiApiKey: byokGeminiApiKey } : {}),
           ...(webContext ? { webContext } : {}),
           ...(disableTools ? { disableTools: true } : {}),
           ...(thread && conversationContext

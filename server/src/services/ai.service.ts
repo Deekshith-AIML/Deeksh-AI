@@ -55,6 +55,7 @@ import { searchWeb } from './search.service.js';
 import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
 import { resolveTargetUrl } from './url.service.js';
 import { validateEmailDraft } from './email.service.js';
+import { normalizeGeminiApiKey } from './byok.service.js';
 import type { ChatResponse, ClientAction, DocumentSource, MessageRole, Task } from '../../../shared/types.js';
 
 // ---------------------------------------------------------------------------
@@ -144,12 +145,27 @@ export function resolveLlmProvider(): ResolvedLlmProvider {
  * Explicit client options so a hung upstream cannot hang the request
  * indefinitely: 30s timeout, one retry for transient failures.
  */
-const gemini = new OpenAI({
-  apiKey: GEMINI_API_KEY,
-  baseURL: GEMINI_BASE_URL,
-  timeout: 30_000,
-  maxRetries: 1,
-});
+/** Build a Gemini client for an explicit key (BYOK per-request path). */
+export function createGeminiClient(apiKey: string): OpenAI {
+  return new OpenAI({
+    apiKey,
+    baseURL: GEMINI_BASE_URL,
+    timeout: 30_000,
+    maxRetries: 1,
+  });
+}
+
+const gemini = createGeminiClient(GEMINI_API_KEY);
+
+/**
+ * Gemini client for one request: a fresh client carrying the caller's
+ * BYOK key when supplied (never cached, shared, logged, or persisted),
+ * otherwise the shared server-key client.
+ */
+export function getGeminiClient(apiKeyOverride?: string | null): OpenAI {
+  const key = normalizeGeminiApiKey(apiKeyOverride);
+  return key ? createGeminiClient(key) : gemini;
+}
 
 /**
  * Ollama client for fallback. No API key needed for local Ollama.
@@ -1125,8 +1141,12 @@ export type CompletionParams = Parameters<typeof gemini.chat.completions.create>
  * keys) before anything is written to logs. Upstream error text sometimes
  * echoes the rejected credential; we never want it persisted.
  */
-function sanitizeForLog(err: unknown): string {
-  const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+function sanitizeForLog(err: unknown, secret?: string | null): string {
+  let text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  // Redact the per-request BYOK key explicitly (any shape), then any
+  // other key-shaped substrings upstream errors might echo.
+  const key = normalizeGeminiApiKey(secret);
+  if (key) text = text.split(key).join('[redacted]');
   return text.replace(/(AIza[0-9A-Za-z_-]{8,}|sk-[A-Za-z0-9_-]{8,})/g, '[redacted]');
 }
 
@@ -1259,8 +1279,9 @@ export function matchAiError(
 async function createCompletionWithProvider(
   provider: 'gemini' | 'ollama',
   params: CompletionParams,
+  geminiApiKey?: string | null,
 ): Promise<OpenAI.Chat.ChatCompletion> {
-  const client = provider === 'gemini' ? gemini : getOllamaClient();
+  const client = provider === 'gemini' ? getGeminiClient(geminiApiKey) : getOllamaClient();
   const model = provider === 'gemini' ? GEMINI_MODEL : OLLAMA_MODEL;
   
   try {
@@ -1276,8 +1297,9 @@ async function createCompletionWithProvider(
     lastUsedProvider = provider;
     return result as OpenAI.Chat.ChatCompletion;
   } catch (err) {
-    // Log full details server-side only, with any API keys redacted.
-    console.error(`[ai.service] ${provider} request failed:`, sanitizeForLog(err));
+    // Log full details server-side only, with any API keys redacted
+    // (including this request's BYOK key, whatever its shape).
+    console.error(`[ai.service] ${provider} request failed:`, sanitizeForLog(err, geminiApiKey));
     
     if (provider === 'gemini') {
       throw mapUpstreamError(err);
@@ -1343,8 +1365,41 @@ function offlineMockCompletion(params: CompletionParams): OpenAI.Chat.ChatComple
  */
 export async function createCompletionWithFallback(
   params: CompletionParams,
+  options?: {
+    /**
+     * Per-request BYOK Gemini key (from the `x-gemini-api-key` header).
+     * When present, Gemini is attempted with THIS key (fresh client per
+     * request) instead of the server key. Never logged or persisted.
+     */
+    geminiApiKey?: string | null;
+  },
 ): Promise<OpenAI.Chat.ChatCompletion> {
   const choice = resolveLlmProvider();
+  const byokKey = normalizeGeminiApiKey(options?.geminiApiKey);
+
+  // --- BYOK: caller's own Gemini key wins for this request. ---
+  // Except `LLM_PROVIDER=mock` outside tests, which stays fully offline.
+  // Fallback to local Ollama on eligible failures mirrors `auto` (the
+  // user asked for Gemini; a dead key must not dead-end the chat), while
+  // an explicit `LLM_PROVIDER=gemini` still means "Gemini or error".
+  if (byokKey && !(choice === 'mock' && process.env.NODE_ENV !== 'test')) {
+    const rawByok = (process.env.LLM_PROVIDER ?? 'auto').trim().toLowerCase();
+    const byokAllowFallback = rawByok === '' || rawByok === 'auto' || rawByok === 'ollama';
+    try {
+      return await createCompletionWithProvider('gemini', params, byokKey);
+    } catch (err) {
+      if (byokAllowFallback && err instanceof AiServiceError && err.fallbackEligible) {
+        console.warn(`[ai.service] BYOK Gemini failed with ${err.statusCode}, falling back to Ollama`);
+        try {
+          return await createCompletionWithProvider('ollama', params);
+        } catch (ollamaErr) {
+          console.error('[ai.service] Ollama fallback also failed:', sanitizeForLog(ollamaErr));
+          throw err;
+        }
+      }
+      throw err;
+    }
+  }
 
   // --- LLM_PROVIDER=ollama: skip Gemini completely (no wasted 5s wait). ---
   if (choice === 'ollama') {
@@ -2026,6 +2081,12 @@ export async function chat(
     useDocuments?: boolean;
     /** Grounded [N#] notes block from the user's knowledge base. */
     knowledgeContext?: string | null;
+    /**
+     * Per-request BYOK Gemini key (controller-extracted from the
+     * `x-gemini-api-key` header). Used for this chat's Gemini calls only;
+     * never persisted or logged.
+     */
+    geminiApiKey?: string | null;
     /** Fresh [S#] web results for factual follow-ups (cross-check mode). */
     webContext?: string | null;
     /** When true, the model runs with NO tools (note-lookup gating). */
@@ -2172,7 +2233,7 @@ export async function chat(
             tool_choice: 'auto' as const,
           }),
       temperature: 0.3,
-    });
+    }, { geminiApiKey: options?.geminiApiKey });
 
     const rawMessage = completion.choices[0]?.message;
     // Local Ollama sometimes emits tool calls in non-standard ways
@@ -2227,7 +2288,7 @@ export async function chat(
       model: finalModel,
       messages,
       temperature: 0.3,
-    });
+    }, { geminiApiKey: options?.geminiApiKey });
     const assistantMessage = completion.choices[0]?.message;
     finalContent = assistantMessage?.content?.trim() ?? null;
     finalModel = completion.model;
