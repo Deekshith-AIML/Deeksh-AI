@@ -33,7 +33,7 @@ import { searchWeb } from './search.service.js';
 import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
 import { resolveTargetUrl } from './url.service.js';
 import { validateEmailDraft } from './email.service.js';
-import { ingestDocument, listDocuments, searchKnowledge, type KnowledgeDoc } from './knowledge.service.js';
+import { ingestDocument, listDocuments, searchKnowledge, extractDocumentCue, fetchLatestDocumentChunks, type KnowledgeDoc, type KnowledgeSearchHit } from './knowledge.service.js';
 import { createCompletionWithFallback } from './ai.service.js';
 import { importFromUrl, NotesImportError } from './notes-import.service.js';
 import type { Task } from '../../../shared/types.js';
@@ -434,7 +434,24 @@ export async function executeSlashCommand(
     }
 
     const hits = await searchKnowledge(client, userId, question, 4);
-    const relevant = hits.filter((h) => h.score >= 0.35);
+    let relevant: KnowledgeSearchHit[] = hits.filter((h) => h.score >= 0.35);
+
+    // Generic document-reference fallback ("what is there in the pdf?",
+    // "summarize Deekshith.pdf"): such questions have almost no content
+    // tokens, so similarity search misses the user's latest upload even
+    // though it was just indexed. Fetch that document's opening chunks
+    // in document order and ground the answer in them directly.
+    const cue = extractDocumentCue(question);
+    if (cue) {
+      const cueHits = await fetchLatestDocumentChunks(client, userId, {
+        filename: cue.filename,
+        limit: 6,
+      });
+      if (cueHits.length > 0 && (cue.filename !== null || relevant.length === 0)) {
+        relevant = cueHits;
+      }
+    }
+
     if (relevant.length === 0) {
       return slashReply('No matching notes found for that question.', false);
     }

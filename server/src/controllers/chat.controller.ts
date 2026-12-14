@@ -120,6 +120,29 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
           topScore >= 0.55 &&
           NOTE_INTENT_RE.test(userMessage) &&
           !ACTION_VERB_RE.test(userMessage);
+
+        // Generic document-reference fallback ("what is there in the
+        // pdf?", "summarize Deekshith.pdf"): content-free questions fall
+        // below vector/keyword thresholds even right after a successful
+        // upload. When the message references an uploaded document and
+        // nothing stronger matched (or a filename was named), inject the
+        // latest/matching document's opening chunks as [N#] context and
+        // answer directly (tools gated unless an action verb is present).
+        const docCue = knowledgeService.extractDocumentCue(userMessage);
+        if (docCue) {
+          const cueHits = await knowledgeService.fetchLatestDocumentChunks(db, userId, {
+            filename: docCue.filename,
+            limit: 6,
+          });
+          if (cueHits.length > 0 && (docCue.filename !== null || relevant.length === 0)) {
+            knowledgeContext = cueHits
+              .map((h, i) => `[N${i + 1}] ${h.title}: ${h.snippet}`)
+              .join('\n');
+            if (!ACTION_VERB_RE.test(userMessage)) {
+              disableTools = true;
+            }
+          }
+        }
       } catch (err) {
         console.warn(
           '[chat] knowledge search skipped (non-fatal):',

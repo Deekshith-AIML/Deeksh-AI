@@ -16,6 +16,7 @@ import {
   importFromUrl,
   NotesImportError,
 } from '../services/notes-import.service.js';
+import { appendSystemNote } from '../services/context.service.js';
 
 function sendImportError(res: Response, err: unknown): void {
   if (err instanceof NotesImportError) {
@@ -38,7 +39,30 @@ export async function uploadNoteHandler(req: Request, res: Response): Promise<vo
       filename: file.originalname,
       buffer: file.buffer,
     });
-    res.status(201).json({ ok: true, ...result });
+
+    // Optional thread note: when the composer supplies its active
+    // threadId, persist a lightweight note so immediate follow-ups
+    // ("what is there in the pdf?") know what was just uploaded here.
+    // Best-effort — import success never depends on it.
+    let threadNoted = false;
+    const threadId = (req.body as { threadId?: unknown } | undefined)?.threadId;
+    if (typeof threadId === 'string' && threadId.trim()) {
+      try {
+        threadNoted = await appendSystemNote(
+          db,
+          threadId.trim(),
+          userId,
+          `📎 Uploaded "${result.filename}" — ${result.chunksIndexed} chunk(s) indexed in your knowledge base.`,
+        );
+      } catch (err) {
+        console.warn(
+          '[notes] thread note skipped (non-fatal):',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    res.status(201).json({ ok: true, ...result, ...(threadNoted ? { threadNoted: true } : {}) });
   } catch (err) {
     sendImportError(res, err);
   }

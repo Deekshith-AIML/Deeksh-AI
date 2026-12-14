@@ -283,6 +283,42 @@ export async function appendTurn(
 }
 
 /**
+ * Append a single lightweight system/context note to a thread (e.g.
+ * "📎 Uploaded Deekshith.pdf — 5 chunks indexed") so follow-up turns in
+ * this conversation immediately know what was just imported. Stored as
+ * an assistant-role message (the only non-user role in the schema).
+ * Returns false when the thread is missing/not owned. Never throws on
+ * the happy path — callers treat noting as best-effort.
+ */
+export async function appendSystemNote(
+  client: SupabaseClient,
+  threadId: string,
+  userId: string,
+  content: string,
+): Promise<boolean> {
+  const thread = await getThread(client, userId, threadId).catch(() => null);
+  if (!thread) return false;
+  const { error } = await client.from('chat_messages').insert({
+    thread_id: threadId,
+    user_id: userId,
+    role: 'assistant' as const,
+    content,
+    client_actions: null,
+    sources: null,
+    created_at: nowIso(),
+  });
+  if (error) {
+    throw new ChatContextError(`Failed to persist thread note: ${error.message}`, error.code);
+  }
+  await client
+    .from('chat_threads')
+    .update({ updated_at: nowIso() })
+    .eq('id', threadId)
+    .eq('user_id', userId);
+  return true;
+}
+
+/**
  * Build the LLM context for a thread: the rolling summary (system
  * context) plus the last RECENT_MESSAGE_LIMIT messages in chronological
  * order as raw turns (the model also sees them verbatim in history).

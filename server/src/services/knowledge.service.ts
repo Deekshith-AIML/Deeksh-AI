@@ -274,6 +274,126 @@ export async function searchKnowledge(
   return keywordSearch(client, userId, trimmed, limit);
 }
 
+// ---------------------------------------------------------------------------
+// Generic document-reference fallback ("what is in the pdf?")
+// ---------------------------------------------------------------------------
+
+/**
+ * An uploaded filename mentioned in the message, e.g. "Deekshith.pdf".
+ * Requires a name before the extension so bare "the pdf" stays generic.
+ */
+const FILENAME_CUE_RE = /(?:^|\s)([A-Za-z0-9][\w\-]*\.(?:pdf|txt|md|csv))\b/i;
+
+/**
+ * Generic references to the just-uploaded document ("the pdf", "this
+ * document", "what is there in the pdf", "summarize the file", …).
+ * Such questions carry almost no content tokens, so BOTH vector
+ * similarity and keyword overlap fall below retrieval thresholds even
+ * though the user plainly means their latest upload.
+ */
+const GENERIC_DOC_CUE_RE =
+  /\b(?:(?:the|this|that)\s+(?:pdf|document|doc|file|uploaded\s+(?:file|document|pdf))|what(?:'s|\s+is)\s+(?:there\s+)?(?:in|inside|about)\s+(?:the\s+|this\s+|that\s+)?(?:pdf|document|doc|file|uploaded)|summar(?:y|ize|ise)\s+(?:the\s+|this\s+|that\s+)?(?:pdf|document|doc|file|upload(?:ed)?(?:\s+(?:file|document|pdf))?))\b/i;
+
+export interface DocumentCue {
+  /** Explicit filename mentioned (e.g. "Deekshith.pdf"), or null for generic cues. */
+  filename: string | null;
+}
+
+/**
+ * Detect a generic document-reference cue in a user message.
+ * Returns the mentioned filename when present (strongest signal), a
+ * generic cue object otherwise, or null when the message does not
+ * reference an uploaded document.
+ */
+export function extractDocumentCue(message: string): DocumentCue | null {
+  const trimmed = message.trim();
+  if (!trimmed) return null;
+  const filenameMatch = FILENAME_CUE_RE.exec(trimmed);
+  if (filenameMatch?.[1]) {
+    const name = filenameMatch[1].trim();
+    // Reject bare extensions / sentence fragments as filenames.
+    if (name.length > 4 && !/^(the|this|that|a|an)\s/i.test(name)) {
+      return { filename: name };
+    }
+  }
+  if (GENERIC_DOC_CUE_RE.test(trimmed)) return { filename: null };
+  return null;
+}
+
+/**
+ * Fetch the opening chunks of the user's most relevant uploaded
+ * document for a generic reference: the doc whose title matches the
+ * mentioned filename when given, otherwise their most recently
+ * uploaded/indexed document. Ordered by chunk_index ASC (document
+ * order, ideal for summarization), up to `limit` chunks. Returns []
+ * when the user has no documents. Never throws on empty results.
+ */
+export async function fetchLatestDocumentChunks(
+  client: SupabaseClient,
+  userId: string,
+  options?: { filename?: string | null; limit?: number },
+): Promise<KnowledgeSearchHit[]> {
+  const limit = options?.limit ?? 6;
+  try {
+    let docQuery = client
+      .from('knowledge_docs')
+      .select('*')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false })
+      .limit(1);
+    if (options?.filename) {
+      docQuery = docQuery.ilike('title', `%${options.filename}%`);
+    }
+    const { data: docs } = await docQuery;
+    let doc = (Array.isArray(docs) ? (docs[0] as KnowledgeDoc | undefined) : undefined);
+    if (!doc && options?.filename) {
+      // Named file not found under that exact title — fall back to latest.
+      const { data: latest } = await client
+        .from('knowledge_docs')
+        .select('*')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false })
+        .limit(1);
+      doc = Array.isArray(latest) ? (latest[0] as KnowledgeDoc | undefined) : undefined;
+    }
+    if (!doc) return [];
+
+    const { data: chunks } = await client
+      .from('knowledge_chunks')
+      .select('*')
+      .eq('doc_id', doc.id)
+      .eq('user_id', userId)
+      .order('chunk_index', { ascending: true })
+      .limit(limit);
+    if (!Array.isArray(chunks) || chunks.length === 0) return [];
+
+    return chunks.map((c) => ({
+      docId: doc!.id,
+      title: doc!.title,
+      snippet: truncateSnippet(String((c as { content?: unknown }).content ?? '')),
+      // Direct document-order hits are treated as strong evidence.
+      score: 0.9,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resolve generic-document-cue hits for a message: null cue → [].
+ * Convenience wrapper used by both /ask and normal chat grounding.
+ */
+export async function resolveDocumentCueHits(
+  client: SupabaseClient,
+  userId: string,
+  message: string,
+  limit = 6,
+): Promise<KnowledgeSearchHit[]> {
+  const cue = extractDocumentCue(message);
+  if (!cue) return [];
+  return fetchLatestDocumentChunks(client, userId, { filename: cue.filename, limit });
+}
+
 /** List the user's knowledge documents (newest first) with chunk counts. */
 export async function listDocuments(
   client: SupabaseClient,

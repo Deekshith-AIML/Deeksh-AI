@@ -18,6 +18,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Globe, Loader2, Paperclip, UploadCloud, X } from 'lucide-react';
 import api from '@/lib/api';
+import { useChatStore } from '@/store/useChatStore';
 import { cn } from '@/lib/utils';
 
 interface KnowledgeImportProps {
@@ -42,6 +43,7 @@ export function KnowledgeImport({ onImported }: KnowledgeImportProps) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const threadId = useChatStore((state) => state.threadId);
 
   // Close on outside click / Escape.
   useEffect(() => {
@@ -74,6 +76,9 @@ export function KnowledgeImport({ onImported }: KnowledgeImportProps) {
     try {
       const form = new FormData();
       form.append('file', file);
+      // Let the server note the upload in the active thread so immediate
+      // follow-ups ("what is there in the pdf?") have the context.
+      if (threadId) form.append('threadId', threadId);
       const res = await api.post<{ filename?: string; chunksIndexed?: number }>(
         '/notes/upload',
         form,
