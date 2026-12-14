@@ -25,7 +25,7 @@ export const RESEND_API_ENDPOINT = 'https://api.resend.com/emails';
 
 export interface ResendConfig {
   apiKey: string;
-  /** Verified sender, e.g. "TaskMate <reminders@yourdomain.com>". */
+  /** Verified sender, e.g. "DEEKSH AI <reminders@yourdomain.com>". */
   fromEmail: string;
   endpoint?: string;
   /** Injectable for tests (defaults to global fetch). */

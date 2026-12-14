@@ -345,7 +345,7 @@ export async function buildConversationContext(
 // ---------------------------------------------------------------------------
 
 const SUMMARIZE_SYSTEM_PROMPT = [
-  'You summarize a chat conversation between a user and their AI task assistant.',
+  'You summarize a chat conversation between a user and DEEKSH AI, their personal assistant.',
   'Merge the PREVIOUS SUMMARY (if any) with the NEW MESSAGES into one updated summary.',
   'Output ONLY bullet points (max 250 words total) covering:',
   '- key facts and decisions from the conversation',

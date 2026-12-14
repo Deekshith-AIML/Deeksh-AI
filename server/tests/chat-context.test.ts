@@ -484,4 +484,19 @@ describe('system prompt hygiene (no hallucinated examples)', () => {
     expect(prompt).toContain('answer directly from the conversation history');
     expect(prompt).toContain('do NOT call `create_task`');
   });
+
+  it('permanently identifies as DEEKSH, never a generic Assistant/TaskMate', () => {
+    const prompt = buildSystemPrompt('user-1', {
+      now: '2026-12-13',
+      timezone: 'Asia/Kolkata',
+    });
+
+    expect(prompt).toContain('You are DEEKSH (DEEKSH AI)');
+    expect(prompt).toContain('Your name is always DEEKSH');
+    expect(prompt).toContain("never refer to yourself as 'Assistant'");
+    expect(prompt).toContain('dedicated personal AI assistant with continuous context retention');
+    expect(prompt).not.toContain('TaskMate');
+    expect(prompt).not.toContain('My name is Assistant');
+    expect(prompt).not.toContain('You are Assistant');
+  });
 });

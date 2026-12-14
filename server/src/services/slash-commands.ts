@@ -465,7 +465,7 @@ export async function executeSlashCommand(
         {
           role: 'system',
           content: [
-            'You answer questions strictly from the user\'s saved notes below.',
+            'You are DEEKSH AI. Answer questions strictly from the user\'s saved notes below.',
             'Use ONLY the notes. Cite [N#] for every claim taken from them.',
             'If the notes do not contain the answer, say so plainly.',
             '',

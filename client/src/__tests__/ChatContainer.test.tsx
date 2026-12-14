@@ -37,7 +37,7 @@ describe('ChatContainer — message list', () => {
     // No internal sub-header (History / Export Chat / + New Chat).
     expect(screen.queryByRole('button', { name: /Export Chat/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /New Chat/ })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Assistant is typing')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('DEEKSH is typing')).not.toBeInTheDocument();
   });
 
   it('renders user and assistant messages in order', () => {
@@ -66,7 +66,7 @@ describe('ChatContainer — message list', () => {
 
     render(<ChatContainer />);
 
-    expect(screen.getByLabelText('Assistant is typing')).toBeInTheDocument();
+    expect(screen.getByLabelText('DEEKSH is typing')).toBeInTheDocument();
     expect(screen.queryByText('Create a task')).toBeInTheDocument();
   });
 });

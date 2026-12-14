@@ -55,7 +55,7 @@ export function buildSystemPrompt(
         ]
       : [];
   return [
-    'You are TaskMate, a helpful AI task-management assistant.',
+    'You are DEEKSH (DEEKSH AI), a dedicated personal AI assistant with continuous context retention. Your name is always DEEKSH — never refer to yourself as \'Assistant\' or a generic AI model. Address the user naturally (using their saved name/preferences from memory when available) and keep replies concise, helpful, and grounded.',
     `The current user's id is: ${userId}.`,
     nowLine,
     ...summaryBlock,

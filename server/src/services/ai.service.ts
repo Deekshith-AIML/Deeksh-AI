@@ -1350,7 +1350,7 @@ function offlineMockCompletion(params: CompletionParams): OpenAI.Chat.ChatComple
         message: {
           role: 'assistant',
           content:
-            'LLM_PROVIDER=mock: no live language model is configured, so this is a canned offline reply.',
+            'DEEKSH offline mock (LLM_PROVIDER=mock): no live language model is configured, so this is a canned offline reply.',
         },
         finish_reason: 'stop',
         logprobs: null,
@@ -1749,7 +1749,7 @@ function findFunctionCallPayload(content: string): EmbeddedToolCallPayload | nul
  * Repair non-standard tool calls so they actually dispatch.
  *
  * Local Ollama (`mistral:latest`) exhibits three quirks with the real
- * TaskMate system prompt + history:
+ * DEEKSH system prompt + history:
  *   1. It writes `[TOOL_CALLS] [{"name":…,"arguments":{…}}]` into
  *      `content` instead of populating `tool_calls`. Unrepaired, the
  *      chat loop treats it as the final answer — the user is told
@@ -1889,7 +1889,7 @@ function repairToolCalls(message: ChatCompletionMessage): ChatCompletionMessage 
 /**
  * Canonical tool exchanges shown before the real conversation.
  *
- * Local Ollama (`mistral:latest`) given ONLY the TaskMate system prompt
+ * Local Ollama given ONLY the DEEKSH system prompt
  * never emits `tool_calls` (0/8 observed runs): it replies with plain text
  * like "Task created" while nothing is persisted — the exact hallucination
  * `repairToolCalls()` was written to catch, except there is nothing to
@@ -2337,7 +2337,7 @@ export async function chat(
   }
 
   return {
-    reply: finalContent ?? "I'm sorry, I couldn't generate a response.",
+    reply: finalContent ?? "Sorry — DEEKSH couldn't generate a response just now. Please try again.",
     model: `${toolRoundProvider}:${finalModel}`,
     usage: finalUsage,
     sources: documentSources.length > 0 ? documentSources : undefined,
