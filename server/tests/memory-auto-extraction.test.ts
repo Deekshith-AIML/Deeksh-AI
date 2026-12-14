@@ -163,6 +163,8 @@ describe('shouldAutoExtract gate', () => {
     'My exam is on 20 December and my roll number is 77429.',
     'I prefer Python for scripting and I study every evening.',
     'Please remember that I am allergic to peanuts from now on.',
+    'Actually my final project demo got moved to December 28, 2026.',
+    'My interview got rescheduled to next week.',
   ])('extracts from: %s', (message) => {
     expect(shouldAutoExtract(message)).toBe(true);
   });

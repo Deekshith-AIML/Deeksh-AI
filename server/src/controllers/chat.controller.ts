@@ -132,6 +132,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
         if (docCue) {
           const cueHits = await knowledgeService.fetchLatestDocumentChunks(db, userId, {
             filename: docCue.filename,
+            extension: docCue.extension,
             limit: 6,
           });
           if (cueHits.length > 0 && (docCue.filename !== null || relevant.length === 0)) {

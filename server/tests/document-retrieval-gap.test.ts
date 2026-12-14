@@ -214,6 +214,32 @@ describe('uploaded PDF is immediately retrievable', () => {
     expect(joined).toContain('GATE 2027 revision plan');
   });
 
+  it('generic "the pdf" cue prefers the PDF even when a .txt was uploaded later', async () => {
+    await uploadDeekshithPdf();
+    const txt = await request(app)
+      .post('/api/notes/upload')
+      .set(auth())
+      .attach(
+        'file',
+        Buffer.from('Advanced algorithms revision checklist: dynamic programming patterns and graph drills.', 'utf8'),
+        'algorithms-notes.txt',
+      );
+    expect(txt.status).toBe(201);
+
+    openaiCreate.mockClear();
+    const res = await request(app)
+      .post('/api/chat')
+      .set(auth())
+      .send({ message: '/ask what is there in the pdf' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).not.toContain('No matching notes found');
+    const prompt = completionTextAt(0);
+    expect(prompt).toContain('[N1] Deekshith.pdf');
+    expect(prompt).toContain('GATE 2027 revision plan');
+    expect(prompt).not.toContain('dynamic programming patterns');
+  });
+
   it('honest no-match when nothing was ever uploaded (non-cue question)', async () => {
     const res = await request(app)
       .post('/api/chat')

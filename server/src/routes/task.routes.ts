@@ -27,6 +27,9 @@ router.get('/', listTasksHandler);
 router.get('/:id', getTaskHandler);
 router.post('/', createTaskHandler);
 router.put('/:id', updateTaskHandler);
+// PATCH alias: partial updates (e.g. Today's Brief 1-click complete
+// sends {status:'done'}) — same validated handler as PUT.
+router.patch('/:id', updateTaskHandler);
 router.delete('/:id', deleteTaskHandler);
 
 export default router;

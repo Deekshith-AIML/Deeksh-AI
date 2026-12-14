@@ -185,6 +185,20 @@ describe('GET /api/brief/today', () => {
   it('requires authentication', async () => {
     expect((await request(app).get('/api/brief/today')).status).toBe(401);
   });
+
+  it('PATCH /api/tasks/:id completes a task (Today\'s Brief toggle contract)', async () => {
+    const task = seedTask({
+      id: '6800ca06-42fc-4c55-be9a-e12586ca9c03',
+      title: 'Toggle via PATCH',
+      status: 'todo',
+    });
+    const res = await request(app)
+      .patch(`/api/tasks/${task.id}`)
+      .set(auth())
+      .send({ status: 'done' });
+    expect(res.status).toBe(200);
+    expect(fakeDb.tasks.find((t) => t.id === '6800ca06-42fc-4c55-be9a-e12586ca9c03')!.status).toBe('done');
+  });
 });
 
 // ---------------------------------------------------------------------------

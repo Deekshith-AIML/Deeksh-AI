@@ -67,7 +67,11 @@ const SEARCH_ONLY_RE =
   /^\s*(\/search|search|find|look up|google|who is|what is the (plot|story)|play)\b/i;
 const FIRST_PERSON_RE = /\b(i|my|me|we|our|mine)\b/i;
 const DURABLE_CUE_RE =
-  /\b(live|lives|work|works|study|studies|like|love|prefer|hate|am|have|need|use|using|play|eat|drink|birthday|exam|roll|college|school|job|address|phone|allerg\w+|vegetarian|vegan|deadline|due|by|always|never|usually|remember|please remember|don't forget|do not forget|from now|every|daily|weekly)\b/i;
+  /\b(live|lives|work|works|study|studies|like|love|prefer|hate|am|have|need|use|using|play|eat|drink|birthday|exam|roll|college|school|job|address|phone|allerg\w+|vegetarian|vegan|deadline|due|by|always|never|usually|remember|please remember|don't forget|do not forget|from now|every|daily|weekly|moved|rescheduled|postponed|shifted|changed|scheduled|demo|appointment|submission|interview|actually)\b/i;
+
+/** Explicit calendar dates / near-future windows also mark a durable statement. */
+const DATE_CUE_RE =
+  /\b(january|february|march|april|may|june|july|august|september|october|november|december|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4}|next week|next month|tomorrow)\b/i;
 
 /**
  * Cheap pre-LLM gate. True only for substantive first-person statements
@@ -82,7 +86,7 @@ export function shouldAutoExtract(message: string): boolean {
   if (GREETING_ONLY_RE.test(text)) return false;
   if (SEARCH_ONLY_RE.test(text)) return false;
   if (!FIRST_PERSON_RE.test(text)) return false;
-  if (!DURABLE_CUE_RE.test(text)) return false;
+  if (!DURABLE_CUE_RE.test(text) && !DATE_CUE_RE.test(text)) return false;
   // Pure questions ("which of those were directed by…?") carry no durable
   // personal fact unless they also state one ("…? my exam moved to…").
   if (text.endsWith('?') && !/\b(my|i)( is| was| has| have| moved| changed)\b/i.test(text)) {

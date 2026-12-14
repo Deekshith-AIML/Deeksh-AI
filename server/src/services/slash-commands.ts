@@ -445,6 +445,7 @@ export async function executeSlashCommand(
     if (cue) {
       const cueHits = await fetchLatestDocumentChunks(client, userId, {
         filename: cue.filename,
+        extension: cue.extension,
         limit: 6,
       });
       if (cueHits.length > 0 && (cue.filename !== null || relevant.length === 0)) {

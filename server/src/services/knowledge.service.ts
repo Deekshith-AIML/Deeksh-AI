@@ -294,9 +294,27 @@ const FILENAME_CUE_RE = /(?:^|\s)([A-Za-z0-9][\w\-]*\.(?:pdf|txt|md|csv))\b/i;
 const GENERIC_DOC_CUE_RE =
   /\b(?:(?:the|this|that)\s+(?:pdf|document|doc|file|uploaded\s+(?:file|document|pdf))|what(?:'s|\s+is)\s+(?:there\s+)?(?:in|inside|about)\s+(?:the\s+|this\s+|that\s+)?(?:pdf|document|doc|file|uploaded)|summar(?:y|ize|ise)\s+(?:the\s+|this\s+|that\s+)?(?:pdf|document|doc|file|upload(?:ed)?(?:\s+(?:file|document|pdf))?))\b/i;
 
+function fileExtensionOf(name: string): string | null {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : null;
+}
+
+/** Extension implied by the cue wording ("the pdf" → 'pdf'), else null. */
+function extensionHintFromText(text: string): string | null {
+  if (/\bpdf\b/i.test(text)) return 'pdf';
+  if (/\bcsv\b/i.test(text)) return 'csv';
+  if (/\bmarkdown\b/i.test(text)) return 'md';
+  return null;
+}
+
 export interface DocumentCue {
   /** Explicit filename mentioned (e.g. "Deekshith.pdf"), or null for generic cues. */
   filename: string | null;
+  /**
+   * File-extension hint from the cue word ("the pdf" → 'pdf'), used to
+   * prefer docs of that type over a merely-newer different-type upload.
+   */
+  extension: string | null;
 }
 
 /**
@@ -313,10 +331,12 @@ export function extractDocumentCue(message: string): DocumentCue | null {
     const name = filenameMatch[1].trim();
     // Reject bare extensions / sentence fragments as filenames.
     if (name.length > 4 && !/^(the|this|that|a|an)\s/i.test(name)) {
-      return { filename: name };
+      return { filename: name, extension: fileExtensionOf(name) };
     }
   }
-  if (GENERIC_DOC_CUE_RE.test(trimmed)) return { filename: null };
+  if (GENERIC_DOC_CUE_RE.test(trimmed)) {
+    return { filename: null, extension: extensionHintFromText(trimmed) };
+  }
   return null;
 }
 
@@ -331,30 +351,34 @@ export function extractDocumentCue(message: string): DocumentCue | null {
 export async function fetchLatestDocumentChunks(
   client: SupabaseClient,
   userId: string,
-  options?: { filename?: string | null; limit?: number },
+  options?: { filename?: string | null; extension?: string | null; limit?: number },
 ): Promise<KnowledgeSearchHit[]> {
   const limit = options?.limit ?? 6;
   try {
-    let docQuery = client
-      .from('knowledge_docs')
-      .select('*')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: false })
-      .limit(1);
-    if (options?.filename) {
-      docQuery = docQuery.ilike('title', `%${options.filename}%`);
-    }
-    const { data: docs } = await docQuery;
-    let doc = (Array.isArray(docs) ? (docs[0] as KnowledgeDoc | undefined) : undefined);
-    if (!doc && options?.filename) {
-      // Named file not found under that exact title — fall back to latest.
-      const { data: latest } = await client
+    const latestDoc = async (titlePattern?: string): Promise<KnowledgeDoc | undefined> => {
+      let q = client
         .from('knowledge_docs')
         .select('*')
         .eq('user_id', userId)
         .order('updated_at', { ascending: false })
         .limit(1);
-      doc = Array.isArray(latest) ? (latest[0] as KnowledgeDoc | undefined) : undefined;
+      if (titlePattern) q = q.ilike('title', titlePattern);
+      const { data } = await q;
+      return Array.isArray(data) ? (data[0] as KnowledgeDoc | undefined) : undefined;
+    };
+
+    // Preference chain: named filename → extension-matching doc (so
+    // "the pdf" finds the newest PDF even if a .txt was uploaded after
+    // it) → most recent document overall.
+    let doc: KnowledgeDoc | undefined;
+    if (options?.filename) {
+      doc = await latestDoc(`%${options.filename}%`);
+    }
+    if (!doc && options?.extension) {
+      doc = await latestDoc(`%.${options.extension}`);
+    }
+    if (!doc) {
+      doc = await latestDoc();
     }
     if (!doc) return [];
 
@@ -391,7 +415,11 @@ export async function resolveDocumentCueHits(
 ): Promise<KnowledgeSearchHit[]> {
   const cue = extractDocumentCue(message);
   if (!cue) return [];
-  return fetchLatestDocumentChunks(client, userId, { filename: cue.filename, limit });
+  return fetchLatestDocumentChunks(client, userId, {
+    filename: cue.filename,
+    extension: cue.extension,
+    limit,
+  });
 }
 
 /** List the user's knowledge documents (newest first) with chunk counts. */
