@@ -35,6 +35,7 @@ import { resolveTargetUrl } from './url.service.js';
 import { validateEmailDraft } from './email.service.js';
 import { ingestDocument, listDocuments, searchKnowledge, type KnowledgeDoc } from './knowledge.service.js';
 import { createCompletionWithFallback } from './ai.service.js';
+import { importFromUrl, NotesImportError } from './notes-import.service.js';
 import type { Task } from '../../../shared/types.js';
 
 // ---------------------------------------------------------------------------
@@ -50,6 +51,7 @@ export type SlashCommand =
   | { kind: 'email'; to: string; subject: string; body: string }
   | { kind: 'note'; title: string; content: string }
   | { kind: 'ask'; question: string }
+  | { kind: 'learn'; url: string }
   | { kind: 'digest' };
 
 const UUID_RE =
@@ -197,6 +199,10 @@ export function parseSlashCommand(message: string): SlashCommand | null {
 
   if (command === '/ask') {
     return { kind: 'ask', question: rest };
+  }
+
+  if (command === '/learn') {
+    return { kind: 'learn', url: rest.split(/\s+/)[0] ?? '' };
   }
 
   return null;
@@ -458,6 +464,27 @@ export async function executeSlashCommand(
 
     const answer = completion.choices[0]?.message?.content?.trim();
     return slashReply(answer || 'I could not answer that from your notes.', false);
+  }
+
+  if (command.kind === 'learn') {
+    // Web URL ingestion into the knowledge base (SSRF-guarded service,
+    // same path as POST /api/notes/ingest-url).
+    const url = command.url.trim();
+    if (!url) {
+      return slashReply('Usage: /learn <url> — e.g. /learn https://example.com/article', false);
+    }
+    try {
+      const result = await importFromUrl(client, userId, url);
+      return slashReply(
+        `📎 Learned “${result.title}” from ${result.url} — ${result.chunksIndexed} chunk(s) indexed in your knowledge base. Ask me about it with /ask.`,
+        false,
+      );
+    } catch (err) {
+      const message = err instanceof NotesImportError
+        ? err.message
+        : 'Could not learn from that URL. Please try again.';
+      return slashReply(`I couldn't learn from that URL: ${message}`, false);
+    }
   }
 
   if (command.kind === 'digest') {

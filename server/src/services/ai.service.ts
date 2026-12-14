@@ -1157,7 +1157,19 @@ function sanitizeForLog(err: unknown, secret?: string | null): string {
  * transient rate limiting, upstream outages, and timeouts. Client messages
  * are accurate but contain no upstream details or secrets.
  */
-function mapUpstreamError(err: unknown): AiServiceError {
+function mapUpstreamError(
+  err: unknown,
+  options?: {
+    /**
+     * True when the failed call used the SERVER's env Gemini key (no
+     * per-request BYOK key). Under LLM_PROVIDER=auto, 404 model/auth
+     * failures on the server key fall back to local Ollama; a user's own
+     * BYOK key 404 must surface as an error instead (their key/model is
+     * the problem, and silently using Ollama would hide that).
+     */
+    modelFallbackEligible?: boolean;
+  },
+): AiServiceError {
   if (err instanceof OpenAI.APIConnectionTimeoutError) {
     return new AiServiceError('The AI service timed out. Please try again.', 504, true, true, true);
   }
@@ -1191,7 +1203,14 @@ function mapUpstreamError(err: unknown): AiServiceError {
     );
   }
 
-  // Configured model missing/retired (typo in GEMINI_MODEL, etc.).
+  // Configured model missing/retired (typo in GEMINI_MODEL, etc.), or an
+  // auth failure the endpoint surfaces as 404. Fallback-hardening: on the
+  // SERVER key under auto this IS fallback-eligible (local Ollama needs
+  // neither the key nor the model), so a dead server credential/model can
+  // never hard-502 chat. On a BYOK key it stays ineligible — the user's
+  // own key/model problem must surface. (createCompletionWithFallback
+  // still gates the actual fallback on the raw LLM_PROVIDER flag, so an
+  // explicit LLM_PROVIDER=gemini deployment never falls back.)
   if (
     status === 404 ||
     detail.includes('model_not_found') ||
@@ -1203,7 +1222,7 @@ function mapUpstreamError(err: unknown): AiServiceError {
       'The configured AI model is unavailable. Please contact the site operator.',
       502,
       true,
-      false, // NOT fallback eligible - model config issue
+      options?.modelFallbackEligible === true,
       retryable, // false: a retired model never comes back on retry
     );
   }
@@ -1302,7 +1321,9 @@ async function createCompletionWithProvider(
     console.error(`[ai.service] ${provider} request failed:`, sanitizeForLog(err, geminiApiKey));
     
     if (provider === 'gemini') {
-      throw mapUpstreamError(err);
+      throw mapUpstreamError(err, {
+        modelFallbackEligible: normalizeGeminiApiKey(geminiApiKey) === null,
+      });
     } else {
       // For Ollama, create a generic error
       const msg = err instanceof Error ? err.message : String(err);

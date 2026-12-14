@@ -1,0 +1,65 @@
+/**
+ * controllers/notes.controller.ts
+ * -------------------------------
+ * Knowledge import endpoints:
+ *   POST /api/notes/upload      multipart file (.pdf/.txt/.md/.csv, ≤10MB)
+ *   POST /api/notes/ingest-url  { url } → SSRF-guarded web ingestion
+ *
+ * Identity comes from getAuth(req); imported content lands in the
+ * caller's own knowledge base (knowledge_docs/chunks).
+ */
+
+import type { Request, Response, NextFunction } from 'express';
+import { getAuth, getDb } from '../middleware/auth.middleware.js';
+import {
+  importUploadedFile,
+  importFromUrl,
+  NotesImportError,
+} from '../services/notes-import.service.js';
+
+function sendImportError(res: Response, err: unknown): void {
+  if (err instanceof NotesImportError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return;
+  }
+  res.status(500).json({ error: 'Import failed. Please try again.' });
+}
+
+export async function uploadNoteHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const { userId } = getAuth(req);
+    const db = getDb(req);
+    const file = (req as Request & { file?: Express.Multer.File }).file;
+    if (!file) {
+      res.status(400).json({ error: 'No file received. Choose a .pdf, .txt, .md, or .csv file.' });
+      return;
+    }
+    const result = await importUploadedFile(db, userId, {
+      filename: file.originalname,
+      buffer: file.buffer,
+    });
+    res.status(201).json({ ok: true, ...result });
+  } catch (err) {
+    sendImportError(res, err);
+  }
+}
+
+export async function ingestUrlHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { userId } = getAuth(req);
+    const db = getDb(req);
+    const rawUrl = (req.body as { url?: unknown } | undefined)?.url;
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+      res.status(400).json({ error: 'Provide a URL to learn from.' });
+      return;
+    }
+    const result = await importFromUrl(db, userId, rawUrl);
+    res.status(201).json({ ok: true, ...result });
+  } catch (err) {
+    if (err instanceof NotesImportError) {
+      sendImportError(res, err);
+      return;
+    }
+    next(err);
+  }
+}

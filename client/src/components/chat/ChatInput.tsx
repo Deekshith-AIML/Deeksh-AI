@@ -17,6 +17,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Mic, MicOff, Send } from 'lucide-react';
 import { useChatStore } from '@/store/useChatStore';
+import KnowledgeImport from './KnowledgeImport';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
@@ -74,6 +75,7 @@ export function ChatInput() {
   const value = useChatStore((state) => state.composerText);
   const setValue = useChatStore((state) => state.setComposerText);
   const sendMessage = useChatStore((state) => state.sendMessage);
+  const addLocalAssistantMessage = useChatStore((state) => state.addLocalAssistantMessage);
   const isLoading = useChatStore((state) => state.isLoading);
 
   const recognitionRef = useRef<RecognitionLike | null>(null);
@@ -183,6 +185,8 @@ export function ChatInput() {
         onSubmit={handleSubmit}
         className="glass flex items-center gap-2 rounded-2xl border border-line p-2 shadow-elevated transition-shadow focus-within:ring-2 focus-within:ring-accent"
       >
+        {/* Knowledge import (file upload / learn from URL) */}
+        <KnowledgeImport onImported={addLocalAssistantMessage} />
         {/* Voice input — only rendered when the browser supports it. */}
         {voiceSupported && (
           <div className="flex items-center gap-1.5">

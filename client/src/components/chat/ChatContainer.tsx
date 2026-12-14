@@ -21,6 +21,7 @@ import { useChatStore, type ChatStage } from '@/store/useChatStore';
 import ChatBubble from './ChatBubble';
 import ThreadSwitcher from './ThreadSwitcher';
 import LogoMark from '@/components/LogoMark';
+import TodaysBriefCard from '@/components/TodaysBriefCard';
 import { buildDocumentCitationHref } from '../../../../shared/citation-link';
 import type { ChatMessage } from '@/types';
 
@@ -187,6 +188,10 @@ export function ChatContainer() {
             Ask me to create tasks, e.g. “Remind me to buy groceries tomorrow at high priority”.
           </p>
 
+          <div className="mt-5 w-full max-w-xl text-left">
+            <TodaysBriefCard />
+          </div>
+
           <div className="mt-5 grid w-full max-w-sm grid-cols-2 gap-2">
             {STARTER_PROMPTS.map(({ title, description, prompt, Icon }) => (
               <button
@@ -212,6 +217,10 @@ export function ChatContainer() {
     <div className="flex min-h-0 flex-1 flex-col">
       {toolbar}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-6">
+        {/* Today's Brief collapses to a compact pill once messaging starts. */}
+        <div className="mx-auto w-full max-w-3xl">
+          <TodaysBriefCard compact />
+        </div>
         {messages.map((message) => (
           <ChatBubble key={message.id} message={message} />
         ))}

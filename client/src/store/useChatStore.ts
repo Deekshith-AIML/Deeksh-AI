@@ -96,6 +96,12 @@ interface ChatState {
   deleteThread: (threadId: string) => Promise<void>;
   /** Set the chat composer text (user typing, voice, palette pre-fill). */
   setComposerText: (text: string) => void;
+  /**
+   * Append a LOCAL assistant message (not sent to/persisted by the
+   * server) — used for capability banners like knowledge-import
+   * confirmations so feedback appears in-chat instantly.
+   */
+  addLocalAssistantMessage: (content: string) => void;
   /** Open/close the Ctrl+K command palette. */
   setPaletteOpen: (open: boolean) => void;
   /** Dismiss the media player bar. */
@@ -411,6 +417,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   setComposerText: (text) => set({ composerText: text }),
+
+  addLocalAssistantMessage: (content) =>
+    set((state) => ({
+      messages: [
+        ...state.messages,
+        {
+          id: localId('assistant'),
+          role: 'assistant' as const,
+          content,
+          created_at: new Date().toISOString(),
+          isLoading: false,
+        },
+      ],
+    })),
 
   setPaletteOpen: (open) => set({ paletteOpen: open }),
 

@@ -470,6 +470,53 @@ describe('chat error mapping exposes the retryable flag (P4)', () => {
     });
   });
 
+  it('auto falls back to Ollama on a SERVER-key Gemini 404 (model/auth hardening)', async () => {
+    vi.stubEnv('LLM_PROVIDER', 'auto');
+    vi.stubEnv('NODE_ENV', 'development');
+    openaiCreate
+      .mockRejectedValueOnce(
+        Object.assign(new Error('The model `gemini-x` was not found.'), {
+          status: 404,
+          code: 'model_not_found',
+        }),
+      )
+      .mockResolvedValueOnce(assistantReply('local reply'));
+
+    const out = await createCompletionWithFallback(CHAT_PARAMS);
+
+    expect(openaiCreate).toHaveBeenCalledTimes(2);
+    expect(lastUsedProvider).toBe('ollama');
+    expect(out.choices[0]?.message?.content).toBe('local reply');
+  });
+
+  it('a BYOK-key Gemini 404 does NOT fall back under auto (user key problem surfaces)', async () => {
+    vi.stubEnv('LLM_PROVIDER', 'auto');
+    vi.stubEnv('NODE_ENV', 'development');
+    openaiCreate.mockRejectedValue(
+      Object.assign(new Error('The model `gemini-x` was not found.'), { status: 404 }),
+    );
+
+    await expect(
+      createCompletionWithFallback(CHAT_PARAMS, { geminiApiKey: 'AIzaByokUserKeyForTest123456' }),
+    ).rejects.toMatchObject({
+      name: 'AiServiceError',
+      statusCode: 502,
+      message: 'The configured AI model is unavailable. Please contact the site operator.',
+    });
+    expect(openaiCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('explicit LLM_PROVIDER=gemini never falls back on 404', async () => {
+    vi.stubEnv('LLM_PROVIDER', 'gemini');
+    openaiCreate.mockRejectedValue(Object.assign(new Error('model not found'), { status: 404 }));
+
+    await expect(createCompletionWithFallback(CHAT_PARAMS)).rejects.toMatchObject({
+      name: 'AiServiceError',
+      statusCode: 502,
+    });
+    expect(openaiCreate).toHaveBeenCalledTimes(1);
+  });
+
   it('maps a transient Gemini 503 to a retryable AiServiceError', async () => {
     vi.stubEnv('LLM_PROVIDER', 'gemini');
     openaiCreate.mockRejectedValue(Object.assign(new Error('upstream exploded'), { status: 503 }));

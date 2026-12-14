@@ -37,6 +37,7 @@
     "multer": "^2.5.0",
     "nodemailer": "^10.6.7",
     "openai": "^4.68.0",
+    "pdf-parse": "^2.4.5",
     "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
     "yt-search": "^2.13.1",
