@@ -202,9 +202,9 @@ describe('HomePage — unauthenticated landing', () => {
     render(<HomePage />);
 
     expect(
-      await screen.findByRole('heading', { name: /Your Private, Zero-Cost AI Command Center/ }),
+      await screen.findByRole('heading', { name: /Never Loses Your Context/ }),
     ).toBeInTheDocument();
-    expect(screen.getByText('Memory That Learns')).toBeInTheDocument();
+    expect(screen.getByText('Continuous Memory')).toBeInTheDocument();
     // Workspace chrome is absent.
     expect(screen.queryByRole('tab', { name: /Chat/ })).not.toBeInTheDocument();
   });

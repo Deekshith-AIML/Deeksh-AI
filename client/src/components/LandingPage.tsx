@@ -3,10 +3,11 @@
  * ------------------------------
  * Public product landing page for unauthenticated visitors at `/`.
  * Static, token-styled ([data-theme] palette), zero data fetching:
- * navbar, hero (BYOK pill + CTAs + decorative .brief-surface preview),
- * a symmetric 4-card capability Bento grid mirroring the real system
- * (auto-memory, hybrid RAG, BYOK/local fallback, brief + voice), a
- * 3-step "How It Works" strip, an architecture section, and a footer.
+ * editorial hero (classy headline + CTAs + realistic Context Retention
+ * vignette on .brief-surface), a symmetric 6-card Bento grid mirroring
+ * the real system, a 3-step "How It Works" strip, architecture, footer.
+ * The navbar's Sign In / Get Started actions stay hidden while the hero
+ * is in view (IntersectionObserver) and reveal once scrolled past it.
  *
  * Authenticated users never see this — page.tsx renders the workspace
  * for them instead.
@@ -14,35 +15,57 @@
 
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, BookOpen, Brain, KeyRound, Play, Sun } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  Brain,
+  KeyRound,
+  ListTodo,
+  Mic,
+  Sparkles,
+  Sun,
+} from 'lucide-react';
 import LogoMark from '@/components/LogoMark';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 
 const FEATURES: Array<{ Icon: typeof Brain; title: string; description: string }> = [
   {
     Icon: Brain,
-    title: 'Memory That Learns',
+    title: 'Continuous Memory',
     description:
-      'Durable facts auto-extracted from chat, contradictions resolved — pin, edit, or delete everything in Memory Manager.',
+      'Automatically extracts facts, preferences, and deadlines from natural dialogue — and updates outdated context when things change.',
   },
   {
     Icon: BookOpen,
-    title: 'Hybrid Knowledge RAG',
+    title: 'Hybrid RAG Retrieval',
     description:
-      'Upload 📎 .pdf/.txt/.md/.csv or /learn a URL — Vector + BM25 search finds exact codes, dates, and terms.',
-  },
-  {
-    Icon: KeyRound,
-    title: 'Your Key, Local Fallback',
-    description:
-      'Bring your own free Gemini key (stored only in your browser) with automatic local Ollama fallback.',
+      'Upload PDFs, Markdown, CSVs, or web URLs, then query them with combined semantic vector + BM25 keyword precision.',
   },
   {
     Icon: Sun,
-    title: 'Daily Brief & Voice',
+    title: 'Proactive Daily Brief',
     description:
-      'A time-aware Bento brief, cited web search, tasks & reminders — plus hands-free 🎤 voice input.',
+      'Surfaces due tasks, upcoming deadlines, and contextual memory nudges the moment you open a new thread.',
+  },
+  {
+    Icon: KeyRound,
+    title: 'Bring Your Own Key',
+    description:
+      'Connect your own Gemini API key directly in your browser, with automatic local model fallback.',
+  },
+  {
+    Icon: ListTodo,
+    title: 'Tasks & Scheduled Reminders',
+    description:
+      'Turn natural requests into prioritized tasks and automated email reminders, managed from one calm board.',
+  },
+  {
+    Icon: Mic,
+    title: 'Voice & Multi-Turn Reasoning',
+    description:
+      'Speak hands-free, or ask multi-step follow-up questions grounded in your personal history.',
   },
 ];
 
@@ -80,54 +103,54 @@ const ARCHITECTURE: Array<{ title: string; description: string }> = [
   },
 ];
 
-/** Decorative workspace preview (pure CSS mock — no data, aria-hidden). */
-function WorkspacePreview() {
+/** Example memories shown in the vignette's Living Memory panel. */
+const VIGNETTE_MEMORIES: Array<{ category: string; text: string }> = [
+  { category: 'Deadline', text: 'GATE 2027 revision plan' },
+  { category: 'Document', text: 'Resume & project notes indexed' },
+  { category: 'Preference', text: 'Concise morning brief at 8 AM' },
+];
+
+/**
+ * Realistic Context Retention preview: what DEEKSH AI remembers (left)
+ * and how it answers a follow-up grounded in exactly that context
+ * (right). Static illustrative content, token-styled like the product.
+ */
+function ContextVignette() {
   return (
-    <div
-      aria-hidden="true"
-      className="brief-surface overflow-hidden rounded-2xl text-left shadow-elevated"
-    >
-      <div className="flex items-center gap-1.5 border-b border-line px-4 py-2.5">
-        <span className="h-2.5 w-2.5 rounded-full bg-rose-400" />
-        <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
-        <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-        <span className="ml-3 text-[11px] font-medium text-muted">DEEKSH AI — Workspace</span>
-      </div>
-      <div className="grid grid-cols-[110px_1fr] gap-0">
-        <div className="space-y-2 border-r border-line bg-surface p-3">
-          <div className="h-2 w-16 rounded bg-accentsoft" />
-          <div className="h-2 w-20 rounded bg-subtle" />
-          <div className="h-2 w-14 rounded bg-subtle" />
-          <div className="h-2 w-18 rounded bg-subtle" />
-          <div className="mt-3 h-px bg-line" />
-          <div className="h-2 w-16 rounded bg-subtle" />
-          <div className="h-2 w-12 rounded bg-subtle" />
+    <div className="brief-surface rounded-2xl p-5 text-left shadow-elevated sm:p-6">
+      <div className="grid gap-4 md:grid-cols-2">
+        {/* Left — Living Memory */}
+        <div className="rounded-xl border border-line bg-elevated/70 p-4">
+          <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            <Brain className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+            Living Memory
+          </h3>
+          <ul className="mt-3 space-y-2.5">
+            {VIGNETTE_MEMORIES.map((item) => (
+              <li key={item.text} className="flex items-start gap-2">
+                <span className="mt-0.5 inline-flex shrink-0 items-center rounded-full bg-accentsoft px-2 py-0.5 text-[10px] font-medium capitalize text-accent ring-1 ring-line">
+                  {item.category}
+                </span>
+                <span className="text-sm leading-snug text-ink">{item.text}</span>
+              </li>
+            ))}
+          </ul>
         </div>
-        <div className="space-y-3 p-4">
-          <div className="ml-auto w-3/4 rounded-2xl rounded-br-md bg-accentsoft p-2.5">
-            <div className="h-2 w-3/4 rounded bg-accent/40" />
-            <div className="mt-1.5 h-2 w-1/2 rounded bg-accent/40" />
+
+        {/* Right — Contextual Reply */}
+        <div className="rounded-xl border border-line bg-elevated/70 p-4">
+          <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+            <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+            Contextual Reply
+          </h3>
+          <div className="ml-auto mt-3 w-fit max-w-[85%] rounded-2xl rounded-br-md bg-accentsoft px-3 py-2 text-sm text-ink">
+            What should I focus on before Friday?
           </div>
-          <div className="w-4/5 rounded-2xl rounded-bl-md border border-line bg-surface p-2.5">
-            <div className="h-2 w-2/3 rounded bg-subtle" />
-            <div className="mt-1.5 h-2 w-1/2 rounded bg-subtle" />
-            <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[9px] font-semibold text-white">
-              <Play className="h-2.5 w-2.5" /> PLAY_MEDIA
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-2 pt-1">
-            <div className="rounded-lg border border-line bg-surface p-2">
-              <div className="mb-1.5 h-1.5 w-8 rounded bg-rose-400" />
-              <div className="h-6 rounded bg-subtle" />
-            </div>
-            <div className="rounded-lg border border-line bg-surface p-2">
-              <div className="mb-1.5 h-1.5 w-8 rounded bg-amber-400" />
-              <div className="h-6 rounded bg-subtle" />
-            </div>
-            <div className="rounded-lg border border-line bg-surface p-2">
-              <div className="mb-1.5 h-1.5 w-8 rounded bg-emerald-400" />
-              <div className="h-6 rounded bg-subtle" />
-            </div>
+          <div className="mt-2.5 w-fit max-w-[92%] rounded-2xl rounded-bl-md border border-line bg-surface px-3 py-2 text-sm leading-relaxed text-ink shadow-card">
+            Based on your GATE 2027 revision plan and your indexed resume notes,
+            start with the weakest topic from last week&apos;s plan — your 8 AM
+            brief already has today&apos;s due tasks queued, and I can turn the
+            revision block into a task.
           </div>
         </div>
       </div>
@@ -136,6 +159,33 @@ function WorkspacePreview() {
 }
 
 export function LandingPage() {
+  const heroRef = useRef<HTMLElement>(null);
+  // Navbar auth actions stay hidden while the hero (with its own CTAs) is
+  // in view, then reveal smoothly once the user scrolls past it.
+  const [showNavActions, setShowNavActions] = useState(false);
+
+  useEffect(() => {
+    const hero = heroRef.current;
+    if (!hero) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      const onScroll = () =>
+        setShowNavActions(window.scrollY > hero.offsetTop + hero.offsetHeight - 120);
+      onScroll();
+      window.addEventListener('scroll', onScroll, { passive: true });
+      return () => window.removeEventListener('scroll', onScroll);
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setShowNavActions(!entry.isIntersecting && entry.boundingClientRect.top < 0);
+      },
+      { threshold: 0 },
+    );
+    observer.observe(hero);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <div className="min-h-dvh bg-canvas text-ink">
       {/* ---------------------------------------------------------- Navbar */}
@@ -152,36 +202,46 @@ export function LandingPage() {
           </nav>
           <div className="ml-auto flex items-center gap-2">
             <ThemeSwitcher />
-            <Link
-              href="/login"
-              className="rounded-lg px-3 py-1.5 text-sm font-medium text-ink2 hover:bg-subtle hover:text-ink"
+            <div
+              aria-hidden={!showNavActions}
+              className={`flex items-center gap-2 transition-all duration-300 ${
+                showNavActions
+                  ? 'pointer-events-auto translate-y-0 opacity-100'
+                  : 'pointer-events-none -translate-y-1 opacity-0'
+              }`}
             >
-              Sign In
-            </Link>
-            <Link
-              href="/register"
-              className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-white shadow-glow hover:opacity-90"
-            >
-              Get Started Free
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
+              <Link
+                href="/login"
+                tabIndex={showNavActions ? undefined : -1}
+                className="rounded-lg px-3 py-1.5 text-sm font-medium text-ink2 hover:bg-subtle hover:text-ink"
+              >
+                Sign In
+              </Link>
+              <Link
+                href="/register"
+                tabIndex={showNavActions ? undefined : -1}
+                className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-white shadow-glow hover:opacity-90"
+              >
+                Get Started Free
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
         </div>
       </header>
 
       <main>
         {/* ------------------------------------------------------------ Hero */}
-        <section className="mx-auto max-w-6xl px-4 pb-16 pt-16 text-center sm:px-6 sm:pt-24">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-elevated px-3 py-1 text-xs font-medium text-ink2">
-            <KeyRound className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-            BYOK Gemini · Local Ollama fallback · Free to start
-          </span>
-          <h1 className="mx-auto mt-6 max-w-3xl text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
-            Your Private, Zero-Cost AI Command Center
+        <section
+          ref={heroRef}
+          className="mx-auto max-w-6xl px-4 pb-16 pt-16 text-center sm:px-6 sm:pt-24"
+        >
+          <h1 className="mx-auto max-w-3xl text-balance text-4xl font-bold leading-[1.08] tracking-tight sm:text-5xl">
+            A Personal Assistant That Never Loses Your Context.
           </h1>
-          <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-ink2">
-            Chat that remembers, notes it can quote, and a brief that plans your day —
-            private by design, on your own machine.
+          <p className="mx-auto mt-5 max-w-2xl text-balance text-base leading-relaxed text-ink2">
+            DEEKSH AI remembers your conversations, documents, and commitments across
+            every session — connecting what you said last week with what matters today.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link
@@ -198,8 +258,8 @@ export function LandingPage() {
               Sign In
             </Link>
           </div>
-          <div className="mx-auto mt-12 max-w-3xl">
-            <WorkspacePreview />
+          <div className="mx-auto mt-12 max-w-4xl">
+            <ContextVignette />
           </div>
         </section>
 
@@ -210,11 +270,11 @@ export function LandingPage() {
             <p className="mx-auto mt-2 max-w-xl text-center text-sm text-ink2">
               Memory, knowledge, your own key, and a proactive brief — one assistant.
             </p>
-            <div className="mt-10 grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-10 grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 lg:grid-cols-3">
               {FEATURES.map(({ Icon, title, description }) => (
                 <article
                   key={title}
-                  className="flex h-full flex-col rounded-2xl border border-line bg-elevated p-5 shadow-card transition-all hover:-translate-y-0.5 hover:shadow-elevated"
+                  className="flex h-full flex-col rounded-2xl border border-line bg-elevated p-6 shadow-card transition-all hover:-translate-y-0.5 hover:shadow-elevated"
                 >
                   <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-accentsoft text-accent">
                     <Icon className="h-5 w-5" aria-hidden="true" />
@@ -234,7 +294,7 @@ export function LandingPage() {
             {STEPS.map((step, i) => (
               <article
                 key={step.title}
-                className="h-full rounded-2xl border border-line bg-elevated p-5 shadow-card"
+                className="h-full rounded-2xl border border-line bg-elevated p-6 shadow-card"
               >
                 <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-accent font-mono text-sm font-bold text-white shadow-glow tabular-nums">
                   {i + 1}
@@ -255,7 +315,7 @@ export function LandingPage() {
             </p>
             <div className="mt-10 grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {ARCHITECTURE.map((item) => (
-                <article key={item.title} className="h-full rounded-2xl border border-line bg-elevated p-5 shadow-card">
+                <article key={item.title} className="h-full rounded-2xl border border-line bg-elevated p-6 shadow-card">
                   <h3 className="text-sm font-semibold">{item.title}</h3>
                   <p className="mt-1 text-sm leading-relaxed text-ink2">{item.description}</p>
                 </article>
