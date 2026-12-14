@@ -8,8 +8,11 @@
  *   `SpeechRecognition` / `webkitSpeechRecognition`, a microphone toggle
  *   appears next to the input. While listening, interim/final transcripts
  *   stream into the input box and a pulsing "Listening…" indicator shows.
- *   In browsers without SpeechRecognition the button is not rendered at
- *   all, keeping unsupported browsers clutter-free.
+ *   After ~2s of silence following captured speech
+ *   (SILENCE_AUTO_SEND_MS), recognition stops and the transcript
+ *   auto-sends hands-free; a manual mic stop cancels that timer and
+ *   keeps the draft. In browsers without SpeechRecognition the button
+ *   is not rendered at all, keeping unsupported browsers clutter-free.
  */
 
 'use client';
@@ -55,6 +58,14 @@ interface RecognitionLike {
 
 type RecognitionCtor = new () => RecognitionLike;
 
+/**
+ * Silence auto-send window: after captured speech, this many ms without
+ * a new result stops listening and submits the transcript hands-free.
+ * Only arms after non-empty speech — an empty session is left to the
+ * browser's natural no-speech timeout (or manual stop).
+ */
+export const SILENCE_AUTO_SEND_MS = 2000;
+
 function getRecognitionCtor(): RecognitionCtor | undefined {
   if (typeof window === 'undefined') return undefined;
   const win = window as unknown as {
@@ -81,12 +92,23 @@ export function ChatInput() {
   const recognitionRef = useRef<RecognitionLike | null>(null);
   /** Committed (final) transcript text for the current dictation session. */
   const finalTextRef = useRef('');
+  /** Pending silence auto-send timer (reset on every speech result). */
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const canSend = value.trim().length > 0 && !isLoading;
   const RecognitionCtor = getRecognitionCtor();
   const voiceSupported = RecognitionCtor !== undefined;
 
+  const clearSilenceTimer = () => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  };
+
   const stopListening = () => {
+    // Manual stop cancels any pending auto-send: text stays for editing.
+    clearSilenceTimer();
     try {
       recognitionRef.current?.stop();
     } catch {
@@ -96,9 +118,32 @@ export function ChatInput() {
     setListening(false);
   };
 
-  // Clean up recognition on unmount.
+  /** Shared submit path for Enter, Send button, and silence auto-send. */
+  const submitComposerText = async (raw: string) => {
+    setValue(''); // Clear immediately for a snappy feel.
+    await sendMessage(raw);
+  };
+
+  /**
+   * (Re)arm the silence timer after captured speech. On expiry with a
+   * non-empty transcript: stop recognition cleanly, then submit exactly
+   * like pressing Enter. Empty transcripts never reach here.
+   */
+  const scheduleSilenceAutoSend = () => {
+    clearSilenceTimer();
+    silenceTimerRef.current = setTimeout(() => {
+      silenceTimerRef.current = null;
+      const text = useChatStore.getState().composerText;
+      if (!text.trim() || useChatStore.getState().isLoading) return;
+      stopListening();
+      void submitComposerText(text);
+    }, SILENCE_AUTO_SEND_MS);
+  };
+
+  // Clean up timers + recognition on unmount.
   useEffect(() => {
     return () => {
+      clearSilenceTimer();
       try {
         recognitionRef.current?.stop();
       } catch {
@@ -106,6 +151,7 @@ export function ChatInput() {
       }
       recognitionRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleListening = () => {
@@ -123,10 +169,12 @@ export function ChatInput() {
 
     recognition.onresult = (event) => {
       let interim = '';
+      let hasSpeech = false;
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i];
         if (!result) continue;
         const transcript = result[0]?.transcript ?? '';
+        if (transcript.trim()) hasSpeech = true;
         if (result.isFinal) {
           if (transcript) {
             finalTextRef.current = `${finalTextRef.current} ${transcript}`.trim();
@@ -140,12 +188,16 @@ export function ChatInput() {
           ? `${finalTextRef.current} ${interim}`.trim()
           : finalTextRef.current,
       );
+      // Any captured speech (re)arms the silence auto-send window.
+      if (hasSpeech) scheduleSilenceAutoSend();
     };
     recognition.onend = () => {
+      clearSilenceTimer();
       recognitionRef.current = null;
       setListening(false);
     };
     recognition.onerror = () => {
+      clearSilenceTimer();
       recognitionRef.current = null;
       setListening(false);
     };
@@ -165,9 +217,7 @@ export function ChatInput() {
     if (!canSend) return;
 
     stopListening();
-    const text = value;
-    setValue(''); // Clear immediately for a snappy feel.
-    await sendMessage(text);
+    await submitComposerText(value);
   };
 
   // Allow Enter to submit, Shift+Enter for a newline.
