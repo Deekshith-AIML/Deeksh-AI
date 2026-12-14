@@ -63,6 +63,12 @@ import {
 } from '../src/services/context.service.js';
 import { getMemorySettings } from '../src/services/memory.service.js';
 import { assistantReply } from './helpers/geminiMocks.js';
+import {
+  isConversationalFollowUp,
+  hasExplicitActionCue,
+  shouldGateToolsForFollowUp,
+} from '../src/services/intent.service.js';
+import { buildSystemPrompt } from '../src/prompts/system.prompt.js';
 
 const TOKEN = 'headerC.payloadC.signatureC';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -269,11 +275,18 @@ describe('persistent chat context (HTTP)', () => {
     expect(openaiCreate).toHaveBeenCalledTimes(1);
 
     const args = openaiCreate.mock.calls[0]![0] as {
+      tools?: unknown;
       messages: Array<{ role: string; content: string }>;
     };
     const joined = args.messages.map((m) => `${m.role}: ${m.content}`).join('\n');
     expect(joined).toContain('/search top films of Allu Arjun');
     expect(joined).toContain('Pushpa: The Rule');
+    // Follow-up gating: NO tools offered on the follow-up turn.
+    expect(args.tools).toBeUndefined();
+    // No hallucinated few-shot/demo task titles anywhere in the prompt.
+    for (const fake of ['Water the plants', 'Call the dentist', 'Buy groceries', 'Call Sukumar']) {
+      expect(joined).not.toContain(fake);
+    }
 
     // Full transcript persisted under the thread (reload-safe).
     const history = await request(app)
@@ -363,5 +376,55 @@ describe('memory settings defaults', () => {
     expect(settings.include_memory_in_chat).toBe(true);
     expect(settings.include_sensitive_in_chat).toBe(false);
     expect(settings.automatic_memory_extraction).toBe(false);
+  });
+});
+
+describe('intent.service — follow-up detection', () => {
+  it.each([
+    'which of those were directed by Sukumar?',
+    'which ones are the highest rated?',
+    'out of these, pick the comedy',
+    'tell me more about #3',
+    'who directed it?',
+    'number 2 please',
+    'what about the first one?',
+  ])('detects follow-up: %s', (message) => {
+    expect(isConversationalFollowUp(message)).toBe(true);
+  });
+
+  it.each([
+    'add a task to buy milk',
+    'search for allu arjun films',
+    'create a reminder for tomorrow',
+    'play lofi beats',
+    'what is the zebra launch code from my notes?',
+  ])('does not flag fresh requests as follow-ups: %s', (message) => {
+    expect(isConversationalFollowUp(message)).toBe(false);
+  });
+
+  it('gates follow-ups only when no explicit action cue is present', () => {
+    expect(shouldGateToolsForFollowUp('which of those were directed by Sukumar?')).toBe(true);
+    expect(shouldGateToolsForFollowUp('tell me more about #3')).toBe(true);
+    // Explicit tasks/search cue re-enables normal routing.
+    expect(hasExplicitActionCue('which of those tasks is urgent?')).toBe(true);
+    expect(shouldGateToolsForFollowUp('which of those tasks is urgent?')).toBe(false);
+    expect(shouldGateToolsForFollowUp('search which of those films won awards')).toBe(false);
+  });
+});
+
+describe('system prompt hygiene (no hallucinated examples)', () => {
+  it('contains zero hardcoded fake task titles and the anti-invention rule', () => {
+    const prompt = buildSystemPrompt('user-1', {
+      now: '2026-12-13',
+      timezone: 'Asia/Kolkata',
+      knowledgeContext: '[N1] Launch codes: the code is 77429',
+    });
+
+    for (const fake of ['Buy groceries', 'Call Sukumar', 'Finish project report', 'Water the plants', 'Call the dentist']) {
+      expect(prompt).not.toContain(fake);
+    }
+    expect(prompt).toContain('NEVER invent or copy example tasks');
+    expect(prompt).toContain('answer directly from the conversation history');
+    expect(prompt).toContain('do NOT call `create_task`');
   });
 });

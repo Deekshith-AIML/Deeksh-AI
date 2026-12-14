@@ -165,7 +165,7 @@ function getOllamaClient(): OpenAI {
     ollamaClient = new OpenAI({
       apiKey: 'ollama', // dummy key; Ollama ignores it
       baseURL: OLLAMA_BASE_URL,
-      timeout: 120_000,
+      timeout: 170_000, // < client's 180s budget (cold load + long synthesis)
       maxRetries: 0,
     });
   }
@@ -238,7 +238,7 @@ const createTaskTool: ChatCompletionTool = {
       properties: {
         title: {
           type: 'string',
-          description: 'A short, clear title for the task (e.g. "Buy groceries").',
+          description: 'A short, clear title for the task (e.g. "<task_title>").',
         },
         priority: {
           type: 'string',
@@ -304,7 +304,7 @@ const updateTaskTool: ChatCompletionTool = {
         title: {
           type: 'string',
           description:
-            'A short, clear title for the task (e.g. "Buy groceries"). When combined with task_id, this is only used for identification when task_id is absent.',
+            'A short, clear title for the task (e.g. "<task_title>"). When combined with task_id, this is only used for identification when task_id is absent.',
         },
         priority: {
           type: 'string',
@@ -1827,7 +1827,7 @@ function repairToolCalls(message: ChatCompletionMessage): ChatCompletionMessage 
  * reminder phrases authoritatively.
  */
 const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
-  { role: 'user', content: 'Create a task water the plants' },
+  { role: 'user', content: 'Create a task <task_title>' },
   {
     role: 'assistant',
     content: null,
@@ -1835,7 +1835,7 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
       {
         id: 'call_demo1',
         type: 'function',
-        function: { name: 'create_task', arguments: '{"title":"Water the plants","priority":"medium"}' },
+        function: { name: 'create_task', arguments: '{"title":"<task_title>","priority":"medium"}' },
       },
     ],
   } as ChatCompletionMessageParam,
@@ -1843,9 +1843,9 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
     role: 'tool',
     tool_call_id: 'call_demo1',
     content:
-      '{"success":true,"task":{"id":"11111111-1111-4111-8111-111111111111","title":"Water the plants","status":"todo","priority":"medium"}}',
+      '{"success":true,"task":{"id":"11111111-1111-4111-8111-111111111111","title":"<task_title>","status":"todo","priority":"medium"}}',
   } as ChatCompletionMessageParam,
-  { role: 'assistant', content: 'Done — I created the task "Water the plants" (priority: medium).' },
+  { role: 'assistant', content: 'Done — I created the task "<task_title>" (priority: medium).' },
   { role: 'user', content: 'Remind me to call the dentist next Monday at 10 AM' },
   {
     role: 'assistant',
@@ -1856,7 +1856,7 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
         type: 'function',
         function: {
           name: 'create_task',
-          arguments: '{"title":"Call the dentist","reminder_at":"next Monday at 10 AM","priority":"medium"}',
+          arguments: '{"title":"<task_title>","reminder_at":"next Monday at 10 AM","priority":"medium"}',
         },
       },
     ],
@@ -1865,10 +1865,10 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
     role: 'tool',
     tool_call_id: 'call_demo2',
     content:
-      '{"success":true,"task":{"id":"22222222-2222-4222-8222-222222222222","title":"Call the dentist","status":"todo","priority":"medium"},"reminder":{"id":"33333333-3333-4333-8333-333333333333","status":"scheduled"}}',
+      '{"success":true,"task":{"id":"22222222-2222-4222-8222-222222222222","title":"<task_title>","status":"todo","priority":"medium"},"reminder":{"id":"33333333-3333-4333-8333-333333333333","status":"scheduled"}}',
   } as ChatCompletionMessageParam,
-  { role: 'assistant', content: "Done — you'll get an email reminder to 'Call the dentist' next Monday at 10 AM." },
-  { role: 'user', content: 'Change Water the plants to high priority and move it to in progress' },
+  { role: 'assistant', content: "Done — you'll get an email reminder to '<task_title>' next Monday at 10 AM." },
+  { role: 'user', content: 'Change <task_title> to high priority and move it to in progress' },
   {
     role: 'assistant',
     content: null,
@@ -1878,7 +1878,7 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
         type: 'function',
         function: {
           name: 'update_task',
-          arguments: '{"title":"Water the plants","priority":"high","status":"in_progress"}',
+          arguments: '{"title":"<task_title>","priority":"high","status":"in_progress"}',
         },
       },
     ],
@@ -1887,9 +1887,9 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
     role: 'tool',
     tool_call_id: 'call_demo3',
     content:
-      '{"success":true,"task":{"id":"11111111-1111-4111-8111-111111111111","title":"Water the plants","status":"in_progress","priority":"high"}}',
+      '{"success":true,"task":{"id":"11111111-1111-4111-8111-111111111111","title":"<task_title>","status":"in_progress","priority":"high"}}',
   } as ChatCompletionMessageParam,
-  { role: 'assistant', content: 'Done - I updated "Water the plants" to high priority and moved it to in progress.' },
+  { role: 'assistant', content: 'Done - I updated "<task_title>" to high priority and moved it to in progress.' },
   { role: 'user', content: 'Create a task called Verify live Resend alert and remind me in 1 minute' },
   {
     role: 'assistant',

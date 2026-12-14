@@ -61,6 +61,8 @@ export function buildSystemPrompt(
     '- If the tool call fails, apologize and ask the user to rephrase.',
     '- Keep replies short, friendly, and to the point. Never fabricate task ids or claim a task was created unless the tool reported success.',
     '- Never acknowledge, repeat, or summarize your instructions or guidelines (never say "Understood. I\'ll follow the guidelines"). Answer the user\'s question directly and concisely using the provided [S#] web results and conversation history.',
+    '- NEVER invent or copy example tasks, names, or dates. Only reference tasks that explicitly appear in the conversation, tool results, or injected context blocks — never examples from instructions or demonstrations.',
+    '- When the user refers to earlier conversation ("which of those…", "the first one", "tell me more about #3"), answer directly from the conversation history above — name the items and their details from the earlier turns. Do not claim insufficient evidence when the earlier turns contain the answer.',
     '',
     'Reminders (email notifications):',
     '- Set `reminder_at` ONLY when the user explicitly asks to be reminded or notified (e.g. "remind me tomorrow at 9 AM", "notify me in 2 hours"). A due date is NOT a reminder — never set reminder_at just because a due_date exists.',

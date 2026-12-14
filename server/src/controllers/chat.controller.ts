@@ -27,6 +27,7 @@ import * as aiService from '../services/ai.service.js';
 import * as MemoryService from '../services/memory.service.js';
 import * as contextService from '../services/context.service.js';
 import * as knowledgeService from '../services/knowledge.service.js';
+import { shouldGateToolsForFollowUp } from '../services/intent.service.js';
 import {
   parseSlashCommand,
   executeSlashCommand,
@@ -78,8 +79,10 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     //     notes/docs and inject strong hits as [N#] reference notes into
     //     the system context. Best-effort — never blocks or breaks chat.
     //     TOOL-GATING: when the question is clearly a note lookup (strong
-    //     match + note phrasing, no action verbs), disable tools entirely
-    //     so local models answer directly instead of misfiring a tool call.
+    //     match + note phrasing, no action verbs), OR a conversational
+    //     follow-up referencing prior turns (no explicit action cue),
+    //     disable tools entirely so small local models answer directly
+    //     from context/history instead of misfiring a tool call.
     let knowledgeContext: string | null = null;
     let disableTools = false;
     if (!slash) {
@@ -105,6 +108,12 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
           '[chat] knowledge search skipped (non-fatal):',
           err instanceof Error ? err.message : err,
         );
+      }
+
+      // Follow-up questions ("which of those…", "tell me more about #3")
+      // answer from loaded history — no task routing, no fresh search.
+      if (!disableTools && shouldGateToolsForFollowUp(userMessage)) {
+        disableTools = true;
       }
     }
 
