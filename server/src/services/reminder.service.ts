@@ -313,3 +313,26 @@ export async function cancelReminder(
   }
   return data as Reminder;
 }
+
+/**
+ * Hard-delete a reminder owned by the verified user (any status —
+ * pending, sent, failed, or cancelled). Used by the Delivery History
+ * cleanup UI. Returns false when missing/not owned.
+ */
+export async function deleteReminder(
+  client: SupabaseClient,
+  userId: string,
+  reminderId: string,
+): Promise<boolean> {
+  const { data, error } = await client
+    .from('reminders')
+    .delete()
+    .eq('id', reminderId)
+    .eq('user_id', userId)
+    .select('id');
+
+  if (error) {
+    throw new ReminderServiceError(`Failed to delete reminder: ${error.message}`, error.code);
+  }
+  return (data?.length ?? 0) > 0;
+}

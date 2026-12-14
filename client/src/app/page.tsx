@@ -1,17 +1,21 @@
 /**
  * src/app/page.tsx
  * ----------------
- * Main dashboard — a responsive split-screen layout:
- * - Left pane (~35%): AI chat (ChatContainer + ChatInput)
- * - Right pane (~65%): Kanban board with three task columns
- *
- * On small screens the panes stack vertically (chat on top, board below).
+ * App shell (executive frontend pass):
+ * - Unauthenticated visitors at `/` see the public LandingPage.
+ * - Authenticated users get the workspace: collapsible left sidebar
+ *   (brand, + New Chat, view navigation with live badges, inline recent
+ *   conversations), a top header bar (view title, contextual Export
+ *   actions, Ctrl+K pill, ThemeSwitcher, AccountMenu), and one large
+ *   centered view at a time — Chat / Tasks Board / Reminders /
+ *   Notes & Docs / Memory.
  */
 
 'use client';
 
-import { ListTodo } from 'lucide-react';
-import ChatContainer from '@/components/chat/ChatContainer';
+import { useEffect } from 'react';
+import { Download, PanelLeft, Plus } from 'lucide-react';
+import ChatContainer, { buildChatExportMarkdown } from '@/components/chat/ChatContainer';
 import ChatInput from '@/components/chat/ChatInput';
 import KanbanBoard from '@/components/tasks/KanbanBoard';
 import ReminderPanel from '@/components/reminders/ReminderPanel';
@@ -22,6 +26,9 @@ import AuthGate from '@/components/auth/AuthGate';
 import AccountMenu from '@/components/auth/AccountMenu';
 import { useChatStore } from '@/store/useChatStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import { useTaskStore } from '@/store/useTaskStore';
+import { useReminderStore } from '@/store/useReminderStore';
+import { useAuthStore } from '@/store/useAuthStore';
 import MediaPlayerBar from '@/components/MediaPlayerBar';
 import ActionBanner from '@/components/ActionBanner';
 import CommandPalette from '@/components/CommandPalette';
@@ -30,6 +37,10 @@ import FocusTimerBanner from '@/components/FocusTimerBanner';
 import LogoMark from '@/components/LogoMark';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 import WorkspaceTabs from '@/components/WorkspaceTabs';
+import SidebarThreadList from '@/components/SidebarThreadList';
+import LandingPage from '@/components/LandingPage';
+import { buildDigestMarkdown, digestFileName } from '@/lib/digest';
+import { cn } from '@/lib/utils';
 
 /** Chat error banner shown above the input when a send fails. */
 function ChatErrorBanner() {
@@ -41,7 +52,7 @@ function ChatErrorBanner() {
   return (
     <div
       role="alert"
-      className="flex items-center gap-2 border-t border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700"
+      className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400"
     >
       <span className="flex-1">{error}</span>
       <button
@@ -55,137 +66,242 @@ function ChatErrorBanner() {
   );
 }
 
+const VIEW_TITLES: Record<string, string> = {
+  chat: 'Chat',
+  tasks: 'Tasks Board',
+  reminders: 'Reminders',
+  notes: 'Notes & Docs',
+  memory: 'Memory',
+};
+
+function downloadMarkdown(markdown: string, filename: string): void {
+  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 /**
- * The dashboard itself is unchanged (same split-screen layout); AuthGate
- * wraps it so only signed-in users see it. Backend authorization is
- * independent of this guard.
+ * The dashboard itself; AuthGate wraps it so only signed-in users see it.
+ * Backend authorization is independent of this guard.
  */
 function Dashboard() {
   const setPaletteOpen = useChatStore((state) => state.setPaletteOpen);
+  const startNewThread = useChatStore((state) => state.startNewThread);
+  const messages = useChatStore((state) => state.messages);
+  const threads = useChatStore((state) => state.threads);
+  const threadId = useChatStore((state) => state.threadId);
   const workspaceTab = useWorkspaceStore((state) => state.tab);
+  const setTab = useWorkspaceStore((state) => state.setTab);
+  const sidebarCollapsed = useWorkspaceStore((state) => state.sidebarCollapsed);
+  const toggleSidebar = useWorkspaceStore((state) => state.toggleSidebar);
+  const tasks = useTaskStore((state) => state.tasks);
+  const reminders = useReminderStore((state) => state.reminders);
 
-  const boardTitle =
-    workspaceTab === 'notes'
-      ? 'Notes & Docs'
-      : workspaceTab === 'memory'
-        ? 'Memory'
-        : 'My Tasks';
+  const handleNewChat = () => {
+    setTab('chat');
+    void startNewThread();
+  };
+
+  const handleExportChat = () => {
+    const active = threads.find((t) => t.id === threadId);
+    const markdown = buildChatExportMarkdown(messages, active?.title ?? null);
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const dateLabel = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    downloadMarkdown(markdown, `deeksh-chat-${dateLabel}.md`);
+  };
+
+  const handleExportDigest = () => {
+    downloadMarkdown(buildDigestMarkdown(tasks, reminders), digestFileName());
+  };
 
   return (
-    <main className="h-dvh w-full overflow-hidden bg-canvas text-ink">
-      <div className="mx-auto flex h-full max-w-7xl flex-col lg:flex-row">
-        {/* ------------------------------------------------------------------
-            LEFT PANE — AI Chat (~35% width on large screens)
-            ------------------------------------------------------------------ */}
-        <section
-          aria-label="AI chat"
-          className="flex h-[45vh] w-full shrink-0 flex-col border-b border-line bg-surface lg:h-full lg:w-[35%] lg:border-b-0 lg:border-r"
+    <main className="flex h-dvh w-full overflow-hidden bg-canvas text-ink">
+      {/* ------------------------------------------------ Sidebar */}
+      <aside
+        aria-label="Primary"
+        className={cn(
+          'flex shrink-0 flex-col border-r border-line bg-surface transition-all duration-200',
+          sidebarCollapsed ? 'w-[72px]' : 'w-[260px]',
+        )}
+      >
+        <div
+          className={cn(
+            'flex items-center gap-2.5 border-b border-line px-4 py-3',
+            sidebarCollapsed && 'justify-center px-2',
+          )}
         >
-          {/* Chat header — DEEKSH AI brand identity */}
-          <header className="flex items-center gap-3 border-b border-line px-4 py-3">
-            <LogoMark className="h-9 w-9 shrink-0" />
+          <LogoMark className="h-8 w-8 shrink-0" />
+          {!sidebarCollapsed && (
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold tracking-tight text-ink">
-                DEEKSH AI
-              </h1>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted">
+              <p className="truncate text-sm font-semibold tracking-tight">DEEKSH AI</p>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden="true" />
                 Local • $0 Cost
               </span>
             </div>
-            <AccountMenu />
-          </header>
+          )}
+        </div>
 
-          {/* Scrollable message list */}
-          <ChatContainer />
+        <div className="px-3 pt-3">
+          <button
+            type="button"
+            onClick={handleNewChat}
+            aria-label="New Chat"
+            title="New Chat"
+            className={cn(
+              'flex w-full items-center gap-2 rounded-xl bg-accent px-3 py-2 text-sm font-semibold text-white shadow-glow transition-all hover:opacity-90',
+              sidebarCollapsed && 'justify-center px-0',
+            )}
+          >
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {!sidebarCollapsed && '+ New Chat'}
+          </button>
+        </div>
 
-          {/* Chat error banner (if any) */}
-          <ChatErrorBanner />
+        <div className="px-3 pt-3">
+          <WorkspaceTabs />
+        </div>
 
-          {/* Message composer */}
-          <ChatInput />
-        </section>
+        {!sidebarCollapsed && (
+          <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
+            <SidebarThreadList />
+          </div>
+        )}
 
-        {/* ------------------------------------------------------------------
-            RIGHT PANE — Kanban Board (~65% width on large screens)
-            ------------------------------------------------------------------ */}
-        <section
-          aria-label="Task board"
-          className="flex min-h-0 flex-1 flex-col bg-canvas"
-        >
-          {/* Board header */}
-          <header className="flex items-center gap-2 border-b border-line bg-surface px-4 py-3 sm:px-6">
-            <ListTodo className="h-5 w-5 text-ink2" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-ink">{boardTitle}</h2>
-            <div className="ml-auto flex items-center gap-2">
-              <ThemeSwitcher />
+        <div className="mt-auto border-t border-line p-2">
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={cn(
+              'inline-flex h-8 w-full items-center justify-center gap-2 rounded-lg text-xs font-medium text-muted hover:bg-subtle hover:text-ink',
+              !sidebarCollapsed && 'justify-start px-2',
+            )}
+          >
+            <PanelLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {!sidebarCollapsed && 'Collapse'}
+          </button>
+        </div>
+      </aside>
+
+      {/* ------------------------------------------------ Main column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top header bar */}
+        <header className="flex items-center gap-2 border-b border-line bg-surface px-4 py-3 sm:px-6">
+          <h1 className="text-sm font-semibold tracking-tight">{VIEW_TITLES[workspaceTab]}</h1>
+          <div className="ml-auto flex items-center gap-2">
+            {workspaceTab === 'chat' && (
               <button
                 type="button"
-                onClick={() => setPaletteOpen(true)}
-                aria-label="Open command palette"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-subtle px-2.5 py-1 text-xs text-muted hover:bg-elevated hover:text-ink2"
+                onClick={handleExportChat}
+                disabled={messages.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-xs font-medium text-ink2 hover:bg-elevated hover:text-ink disabled:opacity-40"
               >
-                <span>Search or command</span>
-                <kbd className="rounded border border-linestrong bg-elevated px-1 font-sans text-[10px] font-semibold">
-                  Ctrl
-                </kbd>
-                <kbd className="rounded border border-linestrong bg-elevated px-1 font-sans text-[10px] font-semibold">
-                  K
-                </kbd>
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Export Chat
               </button>
-            </div>
-          </header>
-
-          {/* Segmented workspace dock: Tasks / Notes & Docs / Memory */}
-          <WorkspaceTabs />
-
-          {workspaceTab === 'tasks' && (
-            <>
-              {/* Instant daily briefing + filter chips (0 LLM/API calls) */}
-              <DailyBriefingBar />
-
-              {/* Pomodoro focus banner (visible only during a session) */}
-              <FocusTimerBanner />
-
-              {/* Board content */}
-              <div
-                role="tabpanel"
-                id="panel-tasks"
-                aria-labelledby="tab-tasks"
-                className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
+            )}
+            {workspaceTab === 'tasks' && (
+              <button
+                type="button"
+                onClick={handleExportDigest}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-xs font-medium text-ink2 hover:bg-elevated hover:text-ink"
               >
-                {/* Email reminders — kept visually separate from due dates. */}
-                <ReminderPanel />
-                <KanbanBoard />
-              </div>
-            </>
-          )}
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Export Digest
+              </button>
+            )}
+            <ThemeSwitcher />
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Open command palette"
+              className="hidden items-center gap-1.5 rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-xs text-muted hover:bg-elevated hover:text-ink2 sm:inline-flex"
+            >
+              <span>Search or command</span>
+              <kbd className="rounded border border-linestrong bg-elevated px-1 font-sans text-[10px] font-semibold">
+                Ctrl
+              </kbd>
+              <kbd className="rounded border border-linestrong bg-elevated px-1 font-sans text-[10px] font-semibold">
+                K
+              </kbd>
+            </button>
+            <AccountMenu />
+          </div>
+        </header>
 
-          {workspaceTab === 'notes' && (
+        {workspaceTab === 'chat' && (
+          <div
+            role="tabpanel"
+            id="panel-chat"
+            aria-labelledby="tab-chat"
+            className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-2 sm:px-4"
+          >
+            <ChatContainer />
+            <ChatErrorBanner />
+            <ChatInput />
+          </div>
+        )}
+
+        {workspaceTab === 'tasks' && (
+          <>
+            <DailyBriefingBar />
+            <FocusTimerBanner />
             <div
               role="tabpanel"
-              id="panel-notes"
-              aria-labelledby="tab-notes"
+              id="panel-tasks"
+              aria-labelledby="tab-tasks"
               className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
             >
-              {/* Personal notes & text files (knowledge base, [N#] grounding). */}
+              <KanbanBoard />
+            </div>
+          </>
+        )}
+
+        {workspaceTab === 'reminders' && (
+          <div
+            role="tabpanel"
+            id="panel-reminders"
+            aria-labelledby="tab-reminders"
+            className="mx-auto w-full max-w-3xl min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
+          >
+            <ReminderPanel />
+          </div>
+        )}
+
+        {workspaceTab === 'notes' && (
+          <div
+            role="tabpanel"
+            id="panel-notes"
+            aria-labelledby="tab-notes"
+            className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
+          >
+            <div className="mx-auto w-full max-w-4xl">
               <KnowledgePanel />
               <KnowledgeBasePanel />
             </div>
-          )}
+          </div>
+        )}
 
-          {workspaceTab === 'memory' && (
-            <div
-              role="tabpanel"
-              id="panel-memory"
-              aria-labelledby="tab-memory"
-              className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
-            >
-              {/* Long-term memory dashboard (Milestone 4). */}
+        {workspaceTab === 'memory' && (
+          <div
+            role="tabpanel"
+            id="panel-memory"
+            aria-labelledby="tab-memory"
+            className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6"
+          >
+            <div className="mx-auto w-full max-w-4xl">
               <MemoryPanel />
             </div>
-          )}
-        </section>
+          </div>
+        )}
       </div>
 
       {/* Media mini-player (opens on PLAY_MEDIA chat actions) */}
@@ -201,10 +317,21 @@ function Dashboard() {
 }
 
 /**
- * Route entry: dashboard behind the auth guard. Unauthenticated visitors
- * are redirected to /login; the existing dashboard UI is untouched.
+ * Route entry: unauthenticated visitors see the public landing page;
+ * authenticated users get the workspace behind AuthGate.
  */
 export default function HomePage() {
+  const status = useAuthStore((state) => state.status);
+  const initialize = useAuthStore((state) => state.initialize);
+
+  useEffect(() => {
+    void initialize();
+  }, [initialize]);
+
+  if (status === 'unauthenticated') {
+    return <LandingPage />;
+  }
+
   return (
     <AuthGate>
       <Dashboard />

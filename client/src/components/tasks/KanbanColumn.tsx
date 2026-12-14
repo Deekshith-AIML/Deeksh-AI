@@ -22,7 +22,7 @@ interface KanbanColumnProps {
 
 export function KanbanColumn({ title, tasks, accentColor }: KanbanColumnProps) {
   return (
-    <section className="flex min-h-[320px] flex-col rounded-xl border border-line bg-subtle/60">
+    <section className="flex max-h-[calc(100vh-260px)] min-h-[320px] flex-col rounded-xl border border-line bg-subtle/60">
       {/* Header */}
       <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
@@ -38,7 +38,7 @@ export function KanbanColumn({ title, tasks, accentColor }: KanbanColumnProps) {
       </header>
 
       {/* Task list */}
-      <div className="flex-1 space-y-3 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {tasks.length === 0 ? (
           <p className="py-10 text-center text-xs text-muted">
             No tasks here

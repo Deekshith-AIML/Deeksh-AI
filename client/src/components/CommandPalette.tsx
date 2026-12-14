@@ -105,6 +105,8 @@ export function CommandPalette() {
       { id: 'tab-tasks', label: 'Go to Tasks', run: () => setTab('tasks') },
       { id: 'tab-notes', label: 'Go to Notes & Docs', run: () => setTab('notes') },
       { id: 'tab-memory', label: 'Go to Memory', run: () => setTab('memory') },
+      { id: 'tab-chat', label: 'Go to Chat', run: () => setTab('chat') },
+      { id: 'tab-reminders', label: 'Go to Reminders', run: () => setTab('reminders') },
     ].filter((a) => matches(a.label) || (a.hint ? matches(a.hint) : false));
 
     const taskItems: PaletteItem[] = tasks

@@ -189,7 +189,38 @@ export async function updateReminderHandler(
 }
 
 // ---------------------------------------------------------------------------
-// DELETE /api/reminders/:id  (cancel a pending reminder — soft delete)
+// DELETE /api/reminders/:id  (hard delete — any status, user-scoped)
+// ---------------------------------------------------------------------------
+
+export async function deleteReminderHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { userId } = getAuth(req);
+    const db = getDb(req);
+
+    const params = reminderIdParamSchema.safeParse(req.params);
+    if (!params.success) {
+      res.status(404).json({ error: 'Reminder not found' });
+      return;
+    }
+
+    const deleted = await reminderService.deleteReminder(db, userId, params.data.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Reminder not found' });
+      return;
+    }
+    res.status(200).json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// (Legacy) cancel handler — soft-cancel kept for service-level reuse;
+// the DELETE route now hard-deletes via deleteReminderHandler above.
 // ---------------------------------------------------------------------------
 
 export async function cancelReminderHandler(

@@ -9,7 +9,7 @@
  *   - GET    /reminders        → fetchReminders
  *   - POST   /reminders        → createReminder (idempotency_key supported)
  *   - PUT    /reminders/:id    → rescheduleReminder (pending only)
- *   - DELETE /reminders/:id    → cancelReminder (pending only — soft delete)
+ *   - DELETE /reminders/:id    → cancelReminder / deleteReminder (hard delete)
  *
  * The store distinguishes delivery outcomes honestly:
  * - `successMessage`  → transient confirmation after a user action
@@ -55,8 +55,10 @@ interface ReminderState {
   createReminder: (input: CreateReminderInput) => Promise<Reminder | null>;
   /** Reschedule a pending reminder via PUT /reminders/:id. */
   rescheduleReminder: (id: string, input: UpdateReminderInput) => Promise<Reminder | null>;
-  /** Cancel a pending reminder via DELETE /reminders/:id (soft delete). */
+  /** Cancel a pending reminder via DELETE /reminders/:id (hard delete). */
   cancelReminder: (id: string) => Promise<Reminder | null>;
+  /** Permanently delete a reminder (any status) via DELETE /reminders/:id. */
+  deleteReminder: (id: string) => Promise<boolean>;
   /** Reset the error banner. */
   clearError: () => void;
   /** Reset the success confirmation. */
@@ -138,21 +140,41 @@ export const useReminderStore = create<ReminderState>((set, get) => ({
   },
 
   cancelReminder: async (id: string) => {
+    const existing = get().reminders.find((r) => r.id === id) ?? null;
     set({ isMutating: true, error: null, successMessage: null });
     try {
-      const { data } = await api.delete<ReminderResponse>(`/reminders/${id}`);
+      await api.delete(`/reminders/${id}`);
       set((state) => ({
-        reminders: state.reminders.map((r) => (r.id === id ? data.reminder : r)),
+        reminders: state.reminders.filter((r) => r.id !== id),
         isMutating: false,
         successMessage: 'Reminder cancelled.',
       }));
-      return data.reminder;
+      return existing;
     } catch (err) {
       set({
         error: messageOf(err, 'Failed to cancel reminder'),
         isMutating: false,
       });
       return null;
+    }
+  },
+
+  deleteReminder: async (id: string) => {
+    set({ isMutating: true, error: null, successMessage: null });
+    try {
+      await api.delete(`/reminders/${id}`);
+      set((state) => ({
+        reminders: state.reminders.filter((r) => r.id !== id),
+        isMutating: false,
+        successMessage: 'Reminder deleted.',
+      }));
+      return true;
+    } catch (err) {
+      set({
+        error: messageOf(err, 'Failed to delete reminder'),
+        isMutating: false,
+      });
+      return false;
     }
   },
 

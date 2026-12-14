@@ -12,7 +12,7 @@
  *   GET    /api/reminders/:id      detail (delivery status, failures)
  *   POST   /api/reminders          create (idempotency_key supported)
  *   PUT    /api/reminders/:id      reschedule a pending reminder
- *   DELETE /api/reminders/:id      cancel a pending reminder (soft)
+ *   DELETE /api/reminders/:id      hard-delete (any status, owner-scoped)
  */
 
 import { Router } from 'express';
@@ -22,7 +22,7 @@ import {
   getReminderHandler,
   createReminderHandler,
   updateReminderHandler,
-  cancelReminderHandler,
+  deleteReminderHandler,
 } from '../controllers/reminder.controller.js';
 
 const router = Router();
@@ -34,6 +34,6 @@ router.get('/', listRemindersHandler);
 router.get('/:id', getReminderHandler);
 router.post('/', createReminderHandler);
 router.put('/:id', updateReminderHandler);
-router.delete('/:id', cancelReminderHandler);
+router.delete('/:id', deleteReminderHandler);
 
 export default router;

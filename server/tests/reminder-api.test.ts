@@ -209,7 +209,7 @@ describe('reminder API (Milestone 2)', () => {
     expect(stillThere?.reminder_at).toBe(theirs.reminder_at);
   });
 
-  it('404s a cancel against another user\'s reminder and preserves it', async () => {
+  it('404s a delete against another user\'s reminder and preserves it', async () => {
     const theirs = seedReminder(USER_B);
 
     const res = await request(app)
@@ -220,9 +220,9 @@ describe('reminder API (Milestone 2)', () => {
     expect(fakeDb.reminders.find((r) => r.id === theirs.id)?.status).toBe('pending');
   });
 
-  // --- Scenario 14: cancellation before delivery ---------------------------
+  // --- Scenario 14: deletion (hard delete, any status) ----------------------
 
-  it('cancels a pending reminder (soft delete keeps status history)', async () => {
+  it('hard-deletes a pending reminder (row removed)', async () => {
     const mine = seedReminder(USER_A);
 
     const res = await request(app)
@@ -230,11 +230,16 @@ describe('reminder API (Milestone 2)', () => {
       .set('Authorization', `Bearer ${TOKEN_A}`);
 
     expect(res.status).toBe(200);
-    expect(res.body.reminder.status).toBe('cancelled');
-    expect(fakeDb.reminders).toHaveLength(1); // history preserved, not deleted
+    expect(res.body.success).toBe(true);
+    expect(fakeDb.reminders).toHaveLength(0); // row actually deleted
+
+    const after = await request(app)
+      .get(`/api/reminders/${mine.id}`)
+      .set('Authorization', `Bearer ${TOKEN_A}`);
+    expect(after.status).toBe(404);
   });
 
-  it('refuses to cancel twice (409 after the first cancel)', async () => {
+  it('deleting twice → second delete is 404', async () => {
     const mine = seedReminder(USER_A);
     await request(app).delete(`/api/reminders/${mine.id}`).set('Authorization', `Bearer ${TOKEN_A}`);
 
@@ -242,19 +247,18 @@ describe('reminder API (Milestone 2)', () => {
       .delete(`/api/reminders/${mine.id}`)
       .set('Authorization', `Bearer ${TOKEN_A}`);
 
-    expect(res.status).toBe(409);
-    expect(res.body.error).toMatch(/cannot be cancelled/i);
+    expect(res.status).toBe(404);
   });
 
-  it('refuses to cancel an already-sent reminder (409)', async () => {
+  it('hard-deletes an already-sent reminder (Delivery History cleanup)', async () => {
     const sent = seedReminder(USER_A, { status: 'sent', sent_at: new Date().toISOString() });
 
     const res = await request(app)
       .delete(`/api/reminders/${sent.id}`)
       .set('Authorization', `Bearer ${TOKEN_A}`);
 
-    expect(res.status).toBe(409);
-    expect(fakeDb.reminders.find((r) => r.id === sent.id)?.status).toBe('sent');
+    expect(res.status).toBe(200);
+    expect(fakeDb.reminders.find((r) => r.id === sent.id)).toBeUndefined();
   });
 
   // --- Scenario 15: modification of pending reminders ----------------------
