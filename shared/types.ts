@@ -328,6 +328,12 @@ export interface SavedMemoryRef {
   id: string;
   fact: string;
   action: 'created' | 'updated';
+  /**
+   * True when the user merely re-confirmed an already-known fact
+   * (active duplicate touched, or a needs_review leftover promoted) —
+   * still surfaced so the user sees "Remembered:" confirmation.
+   */
+  confirmed?: boolean;
 }
 
 /**

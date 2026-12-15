@@ -231,6 +231,8 @@ export interface SavedMemoryRef {
   id: string;
   fact: string;
   action: 'created' | 'updated';
+  /** True when an already-known fact was re-confirmed/promoted this turn. */
+  confirmed?: boolean;
 }
 
 // ---------------------------------------------------------------------------

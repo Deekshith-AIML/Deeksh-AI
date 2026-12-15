@@ -159,4 +159,50 @@ describe('memory sync after chat', () => {
     expect(screen.getByText(/Remembered:/)).toBeInTheDocument();
     expect(screen.getByText(/GATE 2027/)).toBeInTheDocument();
   });
+
+  it('switchThread hydration preserves memoriesSaved on the assistant message (pill survives)', async () => {
+    apiMock.post.mockImplementation(async () => {
+      serverMemories = SERVER_MEMORIES;
+      return {
+        data: {
+          reply: 'Noted.',
+          model: 'test',
+          threadId: 't-1',
+          savedMemories: [
+            { id: 'm3', fact: 'User is preparing for GATE 2027.', action: 'created' },
+          ],
+        },
+      };
+    });
+    apiMock.get.mockImplementation((url: string) => {
+      if (String(url).startsWith('/chat/history')) {
+        return Promise.resolve({
+          data: {
+            thread: { id: 't-1' },
+            messages: [
+              { id: 'srv-u1', role: 'user', content: 'I am preparing for GATE 2027' },
+              { id: 'srv-a1', role: 'assistant', content: 'Noted.' },
+            ],
+          },
+        });
+      }
+      if (String(url).startsWith('/memories')) {
+        return Promise.resolve({ data: { memories: serverMemories } });
+      }
+      if (String(url).startsWith('/chat/threads')) {
+        return Promise.resolve({ data: { threads: [] } });
+      }
+      return Promise.resolve({ data: { reminders: [], tasks: [] } });
+    });
+
+    await useChatStore.getState().sendMessage('I am preparing for GATE 2027');
+    const before = useChatStore.getState().messages.find((m) => m.role === 'assistant');
+    expect(before?.memoriesSaved).toHaveLength(1);
+
+    await useChatStore.getState().switchThread('t-1');
+
+    const after = useChatStore.getState().messages.find((m) => m.role === 'assistant');
+    expect(after?.memoriesSaved).toHaveLength(1);
+    expect(after?.memoriesSaved?.[0]?.fact).toContain('GATE 2027');
+  });
 });
