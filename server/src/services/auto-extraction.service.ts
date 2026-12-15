@@ -317,13 +317,21 @@ export async function autoExtractAndSave(
   message: string,
   options?: { sourceMessageId?: string | null; geminiApiKey?: string | null; timeoutMs?: number },
 ): Promise<SavedMemoryRef[]> {
+  const trace = (extracted: number, savedCount: number) => {
+    console.log(
+      `[AUTO-MEMORY] userId=${userId} byok=${Boolean(options?.geminiApiKey)} extracted=${extracted} saved=${savedCount}`,
+    );
+  };
   try {
     // Respect the user's memory-in-chat opt-out (same switch that gates
     // retrieval injection). Default (ON) proceeds.
     const settings = (await getMemorySettings(client, userId)) as
       | { include_memory_in_chat?: boolean }
       | null;
-    if (settings && settings.include_memory_in_chat === false) return [];
+    if (settings && settings.include_memory_in_chat === false) {
+      trace(0, 0);
+      return [];
+    }
 
     // Race the LLM call against a hard timeout (chat must never stall on
     // extraction — worst case we fall through to the heuristic net).
@@ -360,7 +368,10 @@ export async function autoExtractAndSave(
     if (facts.length === 0) {
       facts = heuristicExtractFacts(message);
     }
-    if (facts.length === 0) return [];
+    if (facts.length === 0) {
+      trace(0, 0);
+      return [];
+    }
 
     const saved: SavedMemoryRef[] = [];
     const savedIdsThisTurn = new Set<string>();
@@ -398,6 +409,11 @@ export async function autoExtractAndSave(
           evidence: message.trim().slice(0, 500),
           confidence: 'high',
           sensitivity: 'normal',
+          // We already resolved duplicates/contradictions above (≥0.78,
+          // cross-category, sibling-aware) — don't let createMemory's
+          // 0.75 check re-park this row as needs_review (badge = active).
+          skipConflictCheck: true,
+          status: 'active',
         });
         if (result.created) {
           saved.push({ id: result.memory.id, fact: item.fact, action: 'created' });
@@ -410,12 +426,14 @@ export async function autoExtractAndSave(
         );
       }
     }
+    trace(facts.length, saved.length);
     return saved;
   } catch (err) {
     console.warn(
       '[auto-memory] extraction skipped (non-fatal):',
       err instanceof Error ? err.message : err,
     );
+    trace(0, 0);
     return [];
   }
 }

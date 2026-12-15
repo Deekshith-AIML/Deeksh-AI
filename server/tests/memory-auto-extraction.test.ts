@@ -318,6 +318,31 @@ describe('auto-extraction over HTTP chat', () => {
     expect(ctorOptions[1]?.apiKey).toBe(SECRET);
   });
 
+  it('LLM extraction throwing (BYOK + fallback) still saves via heuristic net, rows ACTIVE', async () => {
+    openaiCreate.mockReset();
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply('Noted.'))
+      .mockRejectedValueOnce(Object.assign(new Error('400 bad key'), { status: 400 }))
+      .mockRejectedValueOnce(Object.assign(new Error('400 bad key'), { status: 400 }))
+      .mockResolvedValue(assistantReply('B.Tech Review Plan'));
+    ctorOptions.length = 0;
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set(auth())
+      .set('x-gemini-api-key', SECRET)
+      .send({
+        message:
+          "H, my final B.Tech project review is on January 4th and my semester exam starts on January 6th. I'm also preparing for GATE 2027",
+      });
+
+    expect(res.status).toBe(200);
+    const saved: Array<{ fact: string }> = res.body.savedMemories ?? [];
+    expect(saved.length).toBeGreaterThanOrEqual(3);
+    expect(fakeDb.memories).toHaveLength(3);
+    expect(fakeDb.memories.every((m) => m.status === 'active')).toBe(true);
+  });
+
   it('skips extraction entirely on trivial turns (single LLM call, no memoriesSaved)', async () => {
     openaiCreate.mockReset().mockResolvedValue(assistantReply('Hello!'));
     const res = await request(app).post('/api/chat').set(auth()).send({ message: 'hello' });
@@ -440,9 +465,11 @@ describe('POST /api/chat/stream (SSE done → memories persisted)', () => {
 
     const list = await request(app).get('/api/memories').set(auth());
     expect(list.status).toBe(200);
-    // GET returns active + needs_review by default; assert all 3 persisted
-    // (fake-similarity may park one as needs_review — real cosine differs).
+    // All 3 must be ACTIVE (badge counts active only) — auto-extraction's
+    // own contradiction pass is authoritative; createMemory must not
+    // re-park siblings as needs_review.
     const contents = (list.body.memories as Array<{ content: string; status: string }>)
+      .filter((m) => m.status === 'active')
       .map((m) => m.content);
     expect(contents).toHaveLength(3);
     expect(contents.some((c) => c.includes('January 4'))).toBe(true);

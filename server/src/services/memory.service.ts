@@ -179,6 +179,15 @@ export async function createMemory(
      * (default) for high-confidence / user-authored memories.
      */
     status?: MemoryStatus;
+    /**
+     * Skip the internal checkConflict pass. For callers that ALREADY ran
+     * their own duplicate/contradiction resolution (auto-extraction does
+     * a ≥0.78 cross-category pre-check with sibling exclusion): without
+     * this, createMemory's 0.75 same-category check re-parks fresh facts
+     * as needs_review (e.g. sibling deadline facts) and they vanish from
+     * active counts/badges despite being saved.
+     */
+    skipConflictCheck?: boolean;
   },
 ): Promise<{ memory: Memory; created: boolean }> {
   // Credential rejection — TWO layers: an explicit sensitivity flag OR a
@@ -204,7 +213,10 @@ export async function createMemory(
   // checks via checkConflict BEFORE insert. No silent overwrite — a conflict
   // surfaces as either a returned existing memory (duplicate) or a new row
   // with status=needs_review awaiting user confirmation (contradiction).
-  const conflict = await checkConflict(client, userId, input.content.trim(), (input.category ?? 'other') as MemoryCategory, embedding);
+  // Skipped only when the caller already resolved conflicts (see above).
+  const conflict = input.skipConflictCheck
+    ? { isDuplicate: false, isConflict: false, existing: null }
+    : await checkConflict(client, userId, input.content.trim(), (input.category ?? 'other') as MemoryCategory, embedding);
   if (conflict.isDuplicate && conflict.existing) {
     // Duplicate: do NOT overwrite — return the existing memory unchanged.
     return { memory: conflict.existing as Memory, created: false };
