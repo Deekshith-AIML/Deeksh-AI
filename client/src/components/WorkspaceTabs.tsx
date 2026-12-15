@@ -10,6 +10,7 @@
 
 'use client';
 
+import { useEffect } from 'react';
 import { Bell, BookOpen, Brain, ListTodo, MessageSquare } from 'lucide-react';
 import { useWorkspaceStore, type WorkspaceTab } from '@/store/useWorkspaceStore';
 import { useTaskStore } from '@/store/useTaskStore';
@@ -25,6 +26,13 @@ export function WorkspaceTabs() {
   const tasks = useTaskStore((state) => state.tasks);
   const reminders = useReminderStore((state) => state.reminders);
   const memories = useMemoryStore((state) => state.memories);
+  const fetchMemories = useMemoryStore((state) => state.fetchMemories);
+
+  // Load memories on app mount so the Memory badge is accurate from the
+  // first paint (chat saves also refetch immediately — see useChatStore).
+  useEffect(() => {
+    void fetchMemories();
+  }, [fetchMemories]);
 
   const openTaskCount = tasks.filter((t) => t.status !== 'done').length;
   const pendingReminderCount = reminders.filter(

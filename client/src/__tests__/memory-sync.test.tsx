@@ -59,15 +59,18 @@ function mem(id: string, content: string): Memory {
 
 const SERVER_MEMORIES = [
   mem('m1', "User's final B.Tech project review is on January 4."),
-  mem('m2', 'User is preparing for GATE 2027.'),
+  mem('m2', "User's semester exam starts on January 6."),
+  mem('m3', 'User is preparing for GATE 2027.'),
 ];
+let serverMemories: Memory[] = [];
 
 beforeEach(() => {
   apiMock.get.mockReset();
   apiMock.post.mockReset();
+  serverMemories = [];
   apiMock.get.mockImplementation((url: string) => {
     if (String(url).startsWith('/memories')) {
-      return Promise.resolve({ data: { memories: SERVER_MEMORIES } });
+      return Promise.resolve({ data: { memories: serverMemories } });
     }
     if (String(url).startsWith('/chat/threads')) {
       return Promise.resolve({ data: { threads: [] } });
@@ -88,26 +91,32 @@ beforeEach(() => {
 });
 
 describe('memory sync after chat', () => {
-  it('savedMemories alias → Remembered pill + sidebar Memory counter updates live', async () => {
-    apiMock.post.mockResolvedValue({
-      data: {
-        reply: 'Noted.',
-        model: 'test',
-        threadId: 't-1',
-        savedMemories: [
-          { id: 'm1', fact: "User's final B.Tech project review is on January 4.", action: 'created' },
-        ],
-      },
+  it('savedMemories (SSE done payload) → Remembered pill + sidebar Memory badge 0→3 live', async () => {
+    apiMock.post.mockImplementation(async () => {
+      serverMemories = SERVER_MEMORIES;
+      return {
+        data: {
+          reply: 'Noted.',
+          model: 'test',
+          threadId: 't-1',
+          savedMemories: [
+            { id: 'm1', fact: "User's final B.Tech project review is on January 4.", action: 'created' },
+            { id: 'm2', fact: "User's semester exam starts on January 6.", action: 'created' },
+            { id: 'm3', fact: 'User is preparing for GATE 2027.', action: 'created' },
+          ],
+        },
+      };
     });
 
     render(<WorkspaceTabs />);
     const memoryTab = screen.getByRole('tab', { name: /Memory/ });
-    expect(memoryTab).toHaveTextContent('0');
+    // Mount fetch ran (empty server list) → badge starts at 0.
+    await waitFor(() => expect(memoryTab).toHaveTextContent('0'));
 
     await useChatStore.getState().sendMessage('my final B.Tech project review is on January 4th');
 
     // Store refetched memories → badge count updates without reload.
-    await waitFor(() => expect(memoryTab).toHaveTextContent('2'));
+    await waitFor(() => expect(memoryTab).toHaveTextContent('3'));
     expect(apiMock.get).toHaveBeenCalledWith(
       '/memories',
       expect.anything(),
@@ -117,28 +126,31 @@ describe('memory sync after chat', () => {
     const assistant = useChatStore
       .getState()
       .messages.find((m) => m.role === 'assistant' && !m.isLoading);
-    expect(assistant?.memoriesSaved).toHaveLength(1);
+    expect(assistant?.memoriesSaved).toHaveLength(3);
     render(<ChatBubble message={assistant!} />);
-    expect(screen.getByText(/Remembered:/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Remembered:/)).toHaveLength(3);
     expect(screen.getByText(/January 4/)).toBeInTheDocument();
   });
 
   it('legacy memoriesSaved field still renders the pill and refreshes the counter', async () => {
-    apiMock.post.mockResolvedValue({
-      data: {
-        reply: 'Noted.',
-        model: 'test',
-        threadId: 't-1',
-        memoriesSaved: [
-          { id: 'm2', fact: 'User is preparing for GATE 2027.', action: 'created' },
-        ],
-      },
+    apiMock.post.mockImplementation(async () => {
+      serverMemories = SERVER_MEMORIES;
+      return {
+        data: {
+          reply: 'Noted.',
+          model: 'test',
+          threadId: 't-1',
+          memoriesSaved: [
+            { id: 'm2', fact: 'User is preparing for GATE 2027.', action: 'created' },
+          ],
+        },
+      };
     });
 
     await useChatStore.getState().sendMessage('I am preparing for GATE 2027');
 
     await waitFor(() =>
-      expect(useMemoryStore.getState().memories.length).toBe(2),
+      expect(useMemoryStore.getState().memories.length).toBe(3),
     );
     const assistant = useChatStore
       .getState()

@@ -366,6 +366,45 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
 }
 
 /**
+ * POST /api/chat/stream — SSE transport over the exact same pipeline as
+ * POST /api/chat (identity, BYOK, auto-ingest, auto-memory extraction,
+ * thread persistence). The shared handler runs to completion and its
+ * JSON payload is emitted as a single buffered `event: done` SSE frame
+ * (token streaming is not used by the providers today), so stream
+ * clients receive `savedMemories`/`threadTitle` exactly like REST.
+ * Errors thrown inside the handler still flow through next(err) to the
+ * standard error middleware.
+ */
+export async function chatStreamHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  let statusCode = 200;
+  let body: unknown = null;
+  const captureRes = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(payload: unknown) {
+      body = payload;
+      return this;
+    },
+  } as unknown as Response;
+
+  await chatHandler(req, captureRes, next);
+  if (body === null) return; // error already handled via next(err)
+
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.write(`event: done\ndata: ${JSON.stringify(body)}\n\n`);
+  res.end();
+}
+
+/**
  * GET /api/chat/history?threadId=…
  * Returns the resolved thread + its full transcript (oldest → newest,
  * including client_actions/sources) for reload hydration.

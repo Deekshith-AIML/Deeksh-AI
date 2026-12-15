@@ -169,7 +169,17 @@ interface ThreadHistoryResponse {
 
 function mapHistoryMessages(
   rows: ThreadHistoryResponse['messages'],
+  existing: ChatMessage[] = [],
 ): ChatMessage[] {
+  // savedMemories only exist client-side (returned on the live turn, not
+  // persisted on chat_messages rows) — carry them over by role+content so
+  // the "Remembered:" pill survives thread switches/hydration in-session.
+  const rememberedByKey = new Map<string, NonNullable<ChatMessage['memoriesSaved']>>();
+  for (const m of existing) {
+    if (m.memoriesSaved?.length) {
+      rememberedByKey.set(`${m.role}:${m.content}`, m.memoriesSaved);
+    }
+  }
   return rows.map((m) => ({
     id: m.id,
     role: m.role,
@@ -177,6 +187,7 @@ function mapHistoryMessages(
     created_at: m.created_at,
     sources: m.sources ?? undefined,
     client_actions: m.client_actions ?? undefined,
+    memoriesSaved: rememberedByKey.get(`${m.role}:${m.content}`),
   }));
 }
 
@@ -427,7 +438,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       persistThreadId(data.thread.id);
       set({
         threadId: data.thread.id,
-        messages: mapHistoryMessages(data.messages),
+        messages: mapHistoryMessages(data.messages, get().messages),
         chatStage: null,
         error: null,
       });

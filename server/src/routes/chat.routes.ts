@@ -11,6 +11,7 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import {
   chatHandler,
+  chatStreamHandler,
   getChatHistoryHandler,
   createThreadHandler,
   listThreadsHandler,
@@ -27,5 +28,6 @@ router.post('/threads', createThreadHandler);
 router.get('/threads', listThreadsHandler);
 router.delete('/threads/:id', deleteThreadHandler);
 router.post('/', chatHandler);
+router.post('/stream', chatStreamHandler);
 
 export default router;

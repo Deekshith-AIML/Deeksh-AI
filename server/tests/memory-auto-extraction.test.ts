@@ -211,6 +211,16 @@ describe('heuristicExtractFacts (deterministic safety net)', () => {
     expect(facts.some((f) => f.fact.includes('23BD1A6601'))).toBe(true);
   });
 
+  it('splits compound sentences into distinct facts (review + exam + goal)', () => {
+    const facts = heuristicExtractFacts(
+      "H, my final B.Tech project review is on January 4th and my semester exam starts on January 6th. I'm also preparing for GATE 2027",
+    );
+    expect(facts).toHaveLength(3);
+    expect(facts.some((f) => f.category === 'deadline' && f.fact.includes('January 4'))).toBe(true);
+    expect(facts.some((f) => f.category === 'deadline' && f.fact.includes('January 6'))).toBe(true);
+    expect(facts.some((f) => f.category === 'commitment' && f.fact.includes('GATE 2027'))).toBe(true);
+  });
+
   it('returns [] for greetings and generic questions', () => {
     expect(heuristicExtractFacts('hello there, how are you today?')).toEqual([]);
     expect(heuristicExtractFacts('what is the weather today?')).toEqual([]);
@@ -390,6 +400,54 @@ describe('auto-extraction over HTTP chat', () => {
     const saved = await autoExtractAndSave(client, USER, MESSAGE, {});
     expect(saved).toEqual([]);
     expect(fakeDb.memories).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SSE stream endpoint: done event carries savedMemories; GET returns all 3
+// ---------------------------------------------------------------------------
+
+describe('POST /api/chat/stream (SSE done → memories persisted)', () => {
+  it('spec sentence extracts 3 memories; done event + GET /api/memories agree', async () => {
+    openaiCreate.mockReset();
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply('Noted — review Jan 4, exam Jan 6, GATE prep.'))
+      .mockResolvedValueOnce(assistantReply('[]')) // force heuristic safety net
+      .mockResolvedValue(assistantReply('B.Tech Review Plan'));
+
+    const res = await request(app)
+      .post('/api/chat/stream')
+      .set(auth())
+      .send({
+        message:
+          "H, my final B.Tech project review is on January 4th and my semester exam starts on January 6th. I'm also preparing for GATE 2027",
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/event-stream');
+    expect(res.text).toContain('event: done');
+    const dataLine = res.text.split('\n').find((l) => l.startsWith('data: '));
+    expect(dataLine).toBeTruthy();
+    const done = JSON.parse(dataLine!.slice('data: '.length)) as {
+      savedMemories?: Array<{ fact: string; action: string }>;
+      memoriesSaved?: unknown[];
+    };
+    expect(done.savedMemories).toHaveLength(3);
+    expect(done.memoriesSaved).toEqual(done.savedMemories);
+    expect(done.savedMemories!.some((m) => m.fact.includes('January 4'))).toBe(true);
+    expect(done.savedMemories!.some((m) => m.fact.includes('January 6'))).toBe(true);
+    expect(done.savedMemories!.some((m) => m.fact.includes('GATE 2027'))).toBe(true);
+
+    const list = await request(app).get('/api/memories').set(auth());
+    expect(list.status).toBe(200);
+    // GET returns active + needs_review by default; assert all 3 persisted
+    // (fake-similarity may park one as needs_review — real cosine differs).
+    const contents = (list.body.memories as Array<{ content: string; status: string }>)
+      .map((m) => m.content);
+    expect(contents).toHaveLength(3);
+    expect(contents.some((c) => c.includes('January 4'))).toBe(true);
+    expect(contents.some((c) => c.includes('January 6'))).toBe(true);
+    expect(contents.some((c) => c.includes('GATE 2027'))).toBe(true);
   });
 });
 

@@ -183,32 +183,43 @@ export function heuristicExtractFacts(message: string): ExtractedFactItem[] {
     if (out.length < MAX_AUTO_FACTS_PER_TURN) out.push({ fact: clean, category, confidence: 0.85 });
   };
 
+  // Split compound sentences first so each clause's patterns match
+  // independently: "my review is on Jan 4th and my exam starts on Jan
+  // 6th. I'm also preparing for GATE 2027" → 3 distinct facts.
+  const clauses = message
+    .split(/\.\s+|\n+|,\s+and\s+|\s+and\s+/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
   const eventRe = new RegExp(
     `\\b(?:my\\s+)?([A-Za-z][\\w\\s-]{2,60}?)\\s+(?:is on|starts on|scheduled for|rescheduled (?:for|to)|moved to)\\s+(${DATE_TEXT_RE})`,
     'gi',
   );
-  for (const m of message.matchAll(eventRe)) {
-    const event = m[1]!.trim().replace(/^(?:the|a|an)\s+/i, '');
-    if (event.length < 3) continue;
-    push(`User's ${event} is on ${normalizeExtractedDate(m[2]!)}.`, 'deadline');
-  }
 
-  const goal =
-    /\bprepar(?:ing|ation) for ([A-Z][^.,;]{2,60}?)(?=\s+(?:on|by|before)\s+\w|\s*$|[.,;])/i.exec(message) ??
-    /\bmy goal is ([^.,;]{3,60})/i.exec(message);
-  if (goal?.[1]) {
-    push(`User is preparing for ${goal[1].trim()}.`, 'commitment');
-  }
+  for (const clause of clauses) {
+    for (const m of clause.matchAll(eventRe)) {
+      const event = m[1]!.trim().replace(/^(?:the|a|an)\s+/i, '');
+      if (event.length < 3) continue;
+      push(`User's ${event} is on ${normalizeExtractedDate(m[2]!)}.`, 'deadline');
+    }
 
-  const roll = /\broll number is ([A-Za-z0-9-]+)/i.exec(message);
-  if (roll?.[1]) {
-    push(`User's roll number is ${roll[1].trim()}.`, 'fact');
-  }
+    const goal =
+      /\bprepar(?:ing|ation) for ([A-Z][^.,;]{2,60}?)(?=\s+(?:on|by|before)\s+\w|\s*$|[.,;])/i.exec(clause) ??
+      /\bmy goal is ([^.,;]{3,60})/i.exec(clause);
+    if (goal?.[1]) {
+      push(`User is preparing for ${goal[1].trim()}.`, 'commitment');
+    }
 
-  const pref = /\bi\s+(?:really\s+)?(prefer|like|love)\s+([^.,;]{3,60})/i.exec(message);
-  if (pref?.[1] && pref?.[2]) {
-    const verb = pref[1].toLowerCase() === 'prefer' ? 'prefers' : pref[1].toLowerCase() === 'love' ? 'loves' : 'likes';
-    push(`User ${verb} ${pref[2].trim()}.`, 'preference');
+    const roll = /\broll number is ([A-Za-z0-9-]+)/i.exec(clause);
+    if (roll?.[1]) {
+      push(`User's roll number is ${roll[1].trim()}.`, 'fact');
+    }
+
+    const pref = /\bi\s+(?:really\s+)?(prefer|like|love)\s+([^.,;]{3,60})/i.exec(clause);
+    if (pref?.[1] && pref?.[2]) {
+      const verb = pref[1].toLowerCase() === 'prefer' ? 'prefers' : pref[1].toLowerCase() === 'love' ? 'loves' : 'likes';
+      push(`User ${verb} ${pref[2].trim()}.`, 'preference');
+    }
   }
 
   return out;
