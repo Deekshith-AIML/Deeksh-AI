@@ -368,8 +368,8 @@ describe('auto-extraction over HTTP chat', () => {
     expect(fakeDb.memories).toHaveLength(0);
   });
 
-  it('skips duplicate facts at >= 0.92 with no new detail', async () => {
-    seedMemory({ content: 'User lives in Hyderabad.' });
+  it('active duplicate at >= 0.92 is re-confirmed (touched + confirmed, no dup row)', async () => {
+    const seeded = seedMemory({ content: 'User lives in Hyderabad.' });
     forceMatchSimilarity(0.95);
     mockChatThenExtraction(
       JSON.stringify([{ fact: 'User lives in Hyderabad.', category: 'fact', confidence: 0.95 }]),
@@ -378,8 +378,50 @@ describe('auto-extraction over HTTP chat', () => {
     const res = await request(app).post('/api/chat').set(auth()).send({ message: MESSAGE });
 
     expect(res.status).toBe(200);
-    expect(res.body.memoriesSaved).toBeUndefined();
+    expect(res.body.savedMemories).toHaveLength(1);
+    expect(res.body.savedMemories[0]).toMatchObject({
+      id: seeded.id,
+      action: 'updated',
+      confirmed: true,
+    });
     expect(fakeDb.memories).toHaveLength(1);
+    expect(fakeDb.memories[0]!.updated_at).not.toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('needs_review leftover duplicate is promoted to active and reported confirmed', async () => {
+    const { embed } = await import('../src/services/embedding.service.js');
+    const fact = 'User final B.Tech project review is on January 4.';
+    const vec = await embed(fact, { role: 'document' });
+    // PostgREST returns pgvector as a "[...]" string — seed that form to
+    // regress the promotion path against real wire encoding.
+    const seeded = seedMemory({
+      content: fact,
+      category: 'deadline',
+      status: 'needs_review',
+      embedding: vec.length === 768 ? null : `[${vec.join(',')}]`,
+      embedding_768: vec.length === 768 ? `[${vec.join(',')}]` : null,
+    });
+    // Heuristic path (LLM extraction empty) re-states the same fact.
+    openaiCreate.mockReset();
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply('Noted.'))
+      .mockResolvedValueOnce(assistantReply('[]'))
+      .mockResolvedValue(assistantReply('B.Tech Review Plan'));
+    ctorOptions.length = 0;
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set(auth())
+      .send({ message: 'my final B.Tech project review is on January 4th' });
+
+    expect(res.status).toBe(200);
+    const saved = (res.body.savedMemories ?? []) as Array<{ id: string; action: string; confirmed?: boolean }>;
+    expect(saved.some((s) => s.id === seeded.id && s.confirmed === true)).toBe(true);
+    const row = fakeDb.memories.find((m) => m.id === seeded.id);
+    expect(row?.status).toBe('active');
+    // No duplicate row created for the same fact (promoted, not re-inserted).
+    expect(fakeDb.memories).toHaveLength(1);
+    expect(row?.content).toContain('January 4');
   });
 
   it('supersedes in place on contradiction at 0.85 similarity', async () => {

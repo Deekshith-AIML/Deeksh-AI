@@ -303,6 +303,138 @@ async function supersedeInPlace(
   return Boolean(data);
 }
 
+interface SimilarCandidate {
+  id: string;
+  content: string;
+  category: string;
+  status: string;
+  similarity: number;
+}
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  if (!a.length || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    dot += a[i]! * b[i]!;
+    normA += a[i]! * a[i]!;
+    normB += b[i]! * b[i]!;
+  }
+  if (!normA || !normB) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+/**
+ * needs_review leftovers are invisible to the match_memories RPC (it only
+ * returns active rows), so a re-stated fact would silently skip while the
+ * old row stays parked. Find similar needs_review rows by direct cosine
+ * over their stored vectors so they can be promoted instead.
+ */
+async function findNeedsReviewSimilar(
+  client: SupabaseClient,
+  userId: string,
+  embedding: number[],
+): Promise<SimilarCandidate[]> {
+  try {
+    const { data } = await client
+      .from('memories')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('status', 'needs_review')
+      .limit(50);
+    if (!Array.isArray(data)) return [];
+    const out: SimilarCandidate[] = [];
+    for (const row of data as Array<Record<string, unknown>>) {
+      const rawVec = (embedding.length === 768 ? row.embedding_768 : row.embedding) as unknown;
+      // PostgREST returns pgvector columns as "[0.1,0.2,...]" strings —
+      // parse both that and raw arrays (test fakes store arrays).
+      const vec: number[] | null = Array.isArray(rawVec)
+        ? (rawVec as number[])
+        : typeof rawVec === 'string'
+          ? rawVec.replace(/^\[|\]$/g, '').split(',').map(Number).filter((n) => Number.isFinite(n))
+          : null;
+      if (!vec || vec.length === 0) continue;
+      const similarity = cosineSimilarity(embedding, vec);
+      if (similarity >= AUTO_FACT_CONTRADICTION_SIMILARITY) {
+        out.push({
+          id: String(row.id ?? ''),
+          content: String(row.content ?? ''),
+          category: String(row.category ?? 'other'),
+          status: 'needs_review',
+          similarity,
+        });
+      }
+    }
+    return out.sort((a, b) => b.similarity - a.similarity);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Promote a needs_review leftover to active (and optionally replace its
+ * text/embedding when the new statement adds detail). Returns success.
+ */
+async function promoteMemory(
+  client: SupabaseClient,
+  userId: string,
+  memoryId: string,
+  fact: string,
+  embedding: number[],
+  replaceContent: boolean,
+): Promise<boolean> {
+  const updates: Record<string, unknown> = {
+    status: 'active',
+    conflict_with: null,
+    updated_at: new Date().toISOString(),
+  };
+  if (replaceContent) {
+    const activeSpace = getActiveSpace();
+    assertStorableInIndex(
+      { vector: embedding, provider: activeSpace.provider, model: activeSpace.model, dimension: embedding.length },
+      activeSpace,
+    );
+    updates.content = fact;
+    updates.content_summary = fact.slice(0, 200) + (fact.length > 200 ? '...' : '');
+    Object.assign(updates, embeddingColumnsFor(embedding));
+    updates.embedding_provider = activeSpace.provider;
+    updates.embedding_model_version = activeSpace.model;
+  }
+  const { data, error } = await client
+    .from('memories')
+    .update(updates)
+    .eq('id', memoryId)
+    .eq('user_id', userId)
+    .select('id')
+    .maybeSingle();
+  if (error) {
+    console.warn('[auto-memory] promotion failed (non-fatal):', error.message);
+    return false;
+  }
+  return Boolean(data);
+}
+
+/** Touch an active duplicate's updated_at (re-confirmed this turn). */
+async function touchMemory(
+  client: SupabaseClient,
+  userId: string,
+  memoryId: string,
+): Promise<boolean> {
+  const { data, error } = await client
+    .from('memories')
+    .update({ updated_at: new Date().toISOString() })
+    .eq('id', memoryId)
+    .eq('user_id', userId)
+    .select('id')
+    .maybeSingle();
+  if (error) {
+    console.warn('[auto-memory] touch failed (non-fatal):', error.message);
+    return false;
+  }
+  return Boolean(data);
+}
+
 /**
  * Extract durable facts from one user message and save them (create or
  * contradiction-update), returning the saved refs for the chat response.
@@ -378,16 +510,44 @@ export async function autoExtractAndSave(
     for (const item of facts) {
       try {
         const embedding = await embed(item.fact, { role: 'document' });
-        const { memories: similar } = await retrieveMemories(client, userId, embedding, {
+        const { memories: activeSimilar } = await retrieveMemories(client, userId, embedding, {
           threshold: AUTO_FACT_CONTRADICTION_SIMILARITY,
           maxResults: 3,
         });
+        // needs_review leftovers (invisible to the RPC) join the candidate
+        // pool so they can be promoted instead of silently skipped.
+        const reviewSimilar = await findNeedsReviewSimilar(client, userId, embedding);
+        const candidates: SimilarCandidate[] = [
+          ...activeSimilar.map((m) => ({ ...m, status: 'active' })),
+          ...reviewSimilar,
+        ].sort((a, b) => b.similarity - a.similarity);
         // A fact must never "contradict" a sibling saved moments earlier
         // in this same turn — only pre-existing memories can be superseded.
-        const top = similar.find((m) => !savedIdsThisTurn.has(m.id));
+        const top = candidates.find((m) => !savedIdsThisTurn.has(m.id));
 
         if (top && top.similarity >= AUTO_FACT_DUPLICATE_SIMILARITY && hasNoNewDetail(item.fact, top.content)) {
-          continue; // exact semantic duplicate — nothing to do
+          // Exact duplicate: never silent — promote needs_review leftovers
+          // to active, touch active rows, and report as confirmed so the
+          // user still gets the "Remembered:" confirmation.
+          const isLeftover = top.status !== 'active';
+          const ok = isLeftover
+            ? await promoteMemory(client, userId, top.id, item.fact, embedding, false)
+            : await touchMemory(client, userId, top.id);
+          if (ok) {
+            saved.push({ id: top.id, fact: item.fact, action: 'updated', confirmed: true });
+            savedIdsThisTurn.add(top.id);
+          }
+          continue;
+        }
+
+        if (top && top.status !== 'active' && top.similarity >= AUTO_FACT_CONTRADICTION_SIMILARITY) {
+          // needs_review leftover with new detail: promote + supersede content.
+          const ok = await promoteMemory(client, userId, top.id, item.fact, embedding, true);
+          if (ok) {
+            saved.push({ id: top.id, fact: item.fact, action: 'updated', confirmed: true });
+            savedIdsThisTurn.add(top.id);
+          }
+          continue;
         }
 
         if (top && top.similarity >= AUTO_FACT_CONTRADICTION_SIMILARITY) {
