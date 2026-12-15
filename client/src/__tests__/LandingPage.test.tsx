@@ -15,6 +15,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 
 import LandingPage from '@/components/LandingPage';
+import { useThemeStore } from '@/store/useThemeStore';
 
 type IOCallback = (entries: Array<{ isIntersecting: boolean; boundingClientRect: { top: number } }>) => void;
 
@@ -53,21 +54,24 @@ describe('LandingPage (public /)', () => {
     expect(screen.getAllByText('DEEKSH AI').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('link', { name: 'Features' })).toHaveAttribute('href', '#features');
     expect(screen.getByRole('link', { name: 'How It Works' })).toHaveAttribute('href', '#how-it-works');
-    expect(screen.getByRole('link', { name: 'Architecture' })).toHaveAttribute('href', '#architecture');
+    const archLinks = screen.getAllByRole('link', { name: 'Architecture' });
+    expect(archLinks.length).toBeGreaterThanOrEqual(1);
+    expect(archLinks[0]).toHaveAttribute('href', '#architecture');
 
     // At the top: navbar actions are hidden (aria-hidden container) —
-    // only hero + footer CTAs are accessible (2 each, nav excluded).
+    // only hero (+ footer "Sign In") CTAs are accessible.
     expect(container.querySelector('header div[aria-hidden="true"].pointer-events-none')).not.toBeNull();
     expect(screen.getAllByRole('link', { name: 'Sign In' })).toHaveLength(2);
-    expect(screen.getAllByRole('link', { name: /Get Started Free/ })).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: /Get Started Free/ })).toHaveLength(1);
 
     // Scrolled past the hero: navbar actions reveal smoothly (+1 each).
     scrollPastHero();
     expect(container.querySelector('header div[aria-hidden="true"].pointer-events-none')).toBeNull();
     expect(screen.getAllByRole('link', { name: 'Sign In' })).toHaveLength(3);
     const ctas = screen.getAllByRole('link', { name: /Get Started Free/ });
-    expect(ctas.length).toBe(3);
+    expect(ctas.length).toBe(2);
     expect(ctas[0]).toHaveAttribute('href', '/register');
+    expect(screen.getByRole('link', { name: 'Get Started' })).toHaveAttribute('href', '/register');
   });
 
   it('renders the classy hero copy and CTAs, with stale pill/mock removed', () => {
@@ -88,22 +92,51 @@ describe('LandingPage (public /)', () => {
     expect(screen.queryByText(/mistral/i)).not.toBeInTheDocument();
   });
 
-  it('renders the Context Retention vignette (Living Memory → Contextual Reply)', () => {
+  it('renders the framed app-window showcase (Living Memory & Knowledge → Contextual Reply)', () => {
     render(<LandingPage />);
 
-    expect(screen.getByText('Living Memory')).toBeInTheDocument();
-    expect(screen.getByText('GATE 2027 revision plan')).toBeInTheDocument();
-    expect(screen.getByText('Resume & project notes indexed')).toBeInTheDocument();
-    expect(screen.getByText('Concise morning brief at 8 AM')).toBeInTheDocument();
-    expect(screen.getByText('Deadline')).toBeInTheDocument();
-    expect(screen.getByText('Document')).toBeInTheDocument();
-    expect(screen.getByText('Preference')).toBeInTheDocument();
+    // Window chrome status pill + living-memory pane items (exact copy).
+    expect(screen.getByText(/Hybrid Memory Active · Gemini \+ Ollama/)).toBeInTheDocument();
+    expect(screen.getByText(/Living Memory & Knowledge/)).toBeInTheDocument();
+    expect(screen.getByText('GATE 2027 revision plan — Daily 8 PM')).toBeInTheDocument();
+    expect(screen.getByText('Project Review — Jan 4')).toBeInTheDocument();
+    expect(screen.getByText('Resume_2027.pdf (14 chunks indexed)')).toBeInTheDocument();
+    expect(screen.getByText('RAG Architecture Lecture (YouTube indexed)')).toBeInTheDocument();
 
     expect(screen.getByText('Contextual Reply')).toBeInTheDocument();
     expect(screen.getByText('What should I focus on before Friday?')).toBeInTheDocument();
-    // Grounded response references the remembered GATE plan + 8 AM brief.
-    expect(screen.getAllByText(/GATE 2027 revision plan/).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText(/8 AM/).length).toBeGreaterThanOrEqual(2);
+    // Grounded reply: inline citation pills + created-task confirmation.
+    expect(screen.getByText('[Memory: GATE 2027]')).toBeInTheDocument();
+    expect(screen.getByText('[Resume_2027.pdf]')).toBeInTheDocument();
+    expect(screen.getByText(/Created task: Finalize Jan 4 Project PPT/)).toBeInTheDocument();
+  });
+
+  it('renders the eyebrow pill and section eyebrows/headings', () => {
+    render(<LandingPage />);
+
+    expect(screen.getByText(/LOCAL-FIRST AI ASSISTANT · HYBRID RAG & AUTO-MEMORY/)).toBeInTheDocument();
+    expect(screen.getByText(/^Capabilities$/i)).toBeInTheDocument();
+    expect(
+      screen.getByText('Memory, knowledge, your own key, and a proactive brief — one assistant.'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(/^Architecture$/i).length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByText('Local-first and private by design — your data stays under your control.'),
+    ).toBeInTheDocument();
+    // 01/02/03 step badges.
+    for (const n of ['01', '02', '03']) {
+      expect(screen.getByText(n)).toBeInTheDocument();
+    }
+  });
+
+  it('defaults to obsidian dark theme on first visit (no saved preference)', () => {
+    window.localStorage.removeItem('deeksh_theme');
+    expect(useThemeStore.getState().theme).toBe('dark');
+    // 3-way switcher still works and persists.
+    useThemeStore.getState().setTheme('light');
+    expect(window.localStorage.getItem('deeksh_theme')).toBe('light');
+    useThemeStore.getState().setTheme('dark');
+    expect(window.localStorage.getItem('deeksh_theme')).toBe('dark');
   });
 
   it('renders all six Bento feature cards with current-system copy', () => {
@@ -115,15 +148,17 @@ describe('LandingPage (public /)', () => {
       'Proactive Daily Brief',
       'Bring Your Own Key',
       'Tasks & Scheduled Reminders',
-      'Voice & Multi-Turn Reasoning',
+      'Two-Way Voice & Multi-Turn Reasoning',
     ]) {
       expect(screen.getByText(title)).toBeInTheDocument();
     }
     expect(screen.getByText(/updates outdated context/)).toBeInTheDocument();
     expect(screen.getAllByText(/Vector \+ BM25|vector \+ BM25/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/moment you open a new thread/)).toBeInTheDocument();
-    expect(screen.getByText(/directly in your browser/)).toBeInTheDocument();
-    expect(screen.getByText(/multi-step follow-up/)).toBeInTheDocument();
+    expect(screen.getByText(/encrypted in your browser/)).toBeInTheDocument();
+    expect(screen.getByText(/listen to spoken replies aloud/)).toBeInTheDocument();
+    expect(screen.getByText(/YouTube links/)).toBeInTheDocument();
+    expect(screen.getByText(/SQLite \/ PostgreSQL \+ pgvector/)).toBeInTheDocument();
   });
 
   it('renders the 3-step How It Works strip', () => {
@@ -143,9 +178,9 @@ describe('LandingPage (public /)', () => {
         expect(
           screen.getByRole('heading', { name: /Never Loses Your Context/ }),
         ).toBeInTheDocument();
-        expect(container.querySelector('.brief-surface')).not.toBeNull();
+        expect(screen.getByText(/Hybrid Memory Active · Gemini \+ Ollama/)).toBeInTheDocument();
         expect(screen.getByText('Continuous Memory')).toBeInTheDocument();
-        expect(screen.getByText('Living Memory')).toBeInTheDocument();
+        expect(screen.getByText(/Living Memory & Knowledge/)).toBeInTheDocument();
       } finally {
         document.documentElement.removeAttribute('data-theme');
       }

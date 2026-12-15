@@ -36,11 +36,11 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#0f172a',
+  themeColor: '#050505',
 };
 
-/** Runs before children paint: restore the persisted theme (no flash). */
-const THEME_BOOTSTRAP = `(function(){try{var t=localStorage.getItem('deeksh_theme');document.documentElement.dataset.theme=(t==='dark'||t==='midnight'||t==='light')?t:'light';}catch(e){document.documentElement.dataset.theme='light';}})();`;
+/** Runs before children paint: restore the persisted theme (no flash). First visit defaults to obsidian dark. */
+const THEME_BOOTSTRAP = `(function(){try{var t=localStorage.getItem('deeksh_theme');document.documentElement.dataset.theme=(t==='dark'||t==='midnight'||t==='light')?t:'dark';}catch(e){document.documentElement.dataset.theme='dark';}})();`;
 
 export default function RootLayout({
   children,
@@ -48,7 +48,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" data-theme="light" suppressHydrationWarning className={`${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" data-theme="dark" suppressHydrationWarning className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="font-sans">
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
         {children}

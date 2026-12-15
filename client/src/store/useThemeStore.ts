@@ -17,11 +17,12 @@ const STORAGE_KEY = 'deeksh_theme';
 
 function readStoredTheme(): ThemeName {
   try {
-    if (typeof window === 'undefined') return 'light';
+    // First visit (nothing saved): true-black obsidian dark is the flagship default.
+    if (typeof window === 'undefined') return 'dark';
     const value = window.localStorage.getItem(STORAGE_KEY);
-    return value === 'dark' || value === 'midnight' || value === 'light' ? value : 'light';
+    return value === 'dark' || value === 'midnight' || value === 'light' ? value : 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
 }
 
