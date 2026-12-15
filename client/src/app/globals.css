@@ -161,6 +161,22 @@ body {
     display: none;
   }
 
+  /* Composer textarea: thin themed scrollbar once it caps at 200px. */
+  .composer-textarea {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .composer-textarea::-webkit-scrollbar {
+    width: 6px;
+  }
+  .composer-textarea::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 9999px;
+  }
+  .composer-textarea::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
+
   /* Glassmorphic surface (midnight panels, composer dock, media bar). */
   .glass {
     background-color: var(--bg-surface);

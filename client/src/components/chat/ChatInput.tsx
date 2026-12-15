@@ -17,11 +17,10 @@
 
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Mic, MicOff, Send } from 'lucide-react';
 import { useChatStore } from '@/store/useChatStore';
 import KnowledgeImport from './KnowledgeImport';
-import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
 
@@ -66,6 +65,9 @@ type RecognitionCtor = new () => RecognitionLike;
  */
 export const SILENCE_AUTO_SEND_MS = 2000;
 
+/** Composer textarea grows to this height, then scrolls internally. */
+export const COMPOSER_MAX_HEIGHT_PX = 200;
+
 function getRecognitionCtor(): RecognitionCtor | undefined {
   if (typeof window === 'undefined') return undefined;
   const win = window as unknown as {
@@ -89,6 +91,7 @@ export function ChatInput() {
   const addLocalAssistantMessage = useChatStore((state) => state.addLocalAssistantMessage);
   const isLoading = useChatStore((state) => state.isLoading);
 
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<RecognitionLike | null>(null);
   /** Committed (final) transcript text for the current dictation session. */
   const finalTextRef = useRef('');
@@ -98,6 +101,17 @@ export function ChatInput() {
   const canSend = value.trim().length > 0 && !isLoading;
   const RecognitionCtor = getRecognitionCtor();
   const voiceSupported = RecognitionCtor !== undefined;
+
+  // Auto-grow (ChatGPT/Gemini-style): reset to auto so shrinking works,
+  // then size to content up to the 200px cap; beyond the cap the box
+  // scrolls internally instead of growing the composer.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT_PX)}px`;
+    el.style.overflowY = el.scrollHeight > COMPOSER_MAX_HEIGHT_PX ? 'auto' : 'hidden';
+  }, [value]);
 
   const clearSilenceTimer = () => {
     if (silenceTimerRef.current) {
@@ -220,9 +234,10 @@ export function ChatInput() {
     await submitComposerText(value);
   };
 
-  // Allow Enter to submit, Shift+Enter for a newline.
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
+  // Enter submits (unless Shift for newline or an IME composition is
+  // in progress — confirming an IME candidate must never send).
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       // Trigger the form submit programmatically.
       event.currentTarget.form?.requestSubmit();
@@ -233,13 +248,13 @@ export function ChatInput() {
     <div className="px-3 pb-2 pt-1">
       <form
         onSubmit={handleSubmit}
-        className="glass flex items-center gap-2 rounded-2xl border border-line p-2 shadow-elevated transition-shadow focus-within:ring-2 focus-within:ring-accent"
+        className="glass flex items-end gap-2 rounded-2xl border border-line p-2 shadow-elevated transition-shadow focus-within:ring-2 focus-within:ring-accent"
       >
         {/* Knowledge import (📎 file upload — links auto-detect in chat) */}
         <KnowledgeImport onImported={addLocalAssistantMessage} />
         {/* Voice input — only rendered when the browser supports it. */}
         {voiceSupported && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 self-end pb-1.5">
             <Button
               type="button"
               variant="ghost"
@@ -276,14 +291,16 @@ export function ChatInput() {
             )}
           </div>
         )}
-        <Input
+        <textarea
+          ref={textareaRef}
+          rows={1}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="Type a message…"
           disabled={isLoading}
           aria-label="Chat message"
-          className="h-9 flex-1 border-0 bg-transparent shadow-none focus-visible:ring-0"
+          className="composer-textarea max-h-[200px] flex-1 resize-none overflow-hidden border-0 bg-transparent px-1 py-1.5 text-sm leading-relaxed text-ink placeholder:text-muted focus:outline-none disabled:opacity-50"
         />
         <Button
           type="submit"
@@ -291,12 +308,13 @@ export function ChatInput() {
           disabled={!canSend}
           isLoading={isLoading}
           aria-label="Send message"
+          className="self-end pb-1.5"
         >
           <Send className="h-4 w-4" aria-hidden="true" />
         </Button>
       </form>
       <p className="pt-1 text-center text-[10px] text-muted">
-        Enter to send • / for commands
+        Enter to send • Shift+Enter for a new line • / for commands
       </p>
     </div>
   );

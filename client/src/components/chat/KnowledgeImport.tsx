@@ -118,7 +118,7 @@ export function KnowledgeImport({ onImported }: KnowledgeImportProps) {
   };
 
   return (
-    <div ref={containerRef} className="relative shrink-0">
+    <div ref={containerRef} className="relative shrink-0 self-end pb-1.5">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
