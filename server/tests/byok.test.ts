@@ -59,6 +59,8 @@ import {
   GEMINI_API_KEY_HEADER,
   normalizeGeminiApiKey,
   verifyGeminiApiKey,
+  getResolvedGeminiModel,
+  clearAllResolvedGeminiModelsForTests,
 } from '../src/services/byok.service.js';
 import { assistantReply } from './helpers/geminiMocks.js';
 import {
@@ -253,6 +255,65 @@ describe('verifyGeminiApiKey (service)', () => {
     ];
     expect(url).toContain('generativelanguage.googleapis.com/v1beta/models/gemini-test');
     expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe(SECRET);
+  });
+
+  it('configured-model 404 → discovers and verifies the exact resolved Flash model (cached)', async () => {
+    clearAllResolvedGeminiModelsForTests();
+    const fetchFn = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes('/v1beta/models?')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
+            ],
+          }),
+        };
+      }
+      if (u.includes('gemini-2.5-flash')) {
+        return { ok: true, status: 200, json: async () => ({ name: 'models/gemini-2.5-flash' }) };
+      }
+      return {
+        ok: false,
+        status: 404,
+        json: async () => ({ error: { status: 'NOT_FOUND', message: 'model not found' } }),
+      };
+    }) as unknown as typeof fetch;
+
+    const result = await verifyGeminiApiKey(SECRET, {
+      fetchFn,
+      model: 'gemini-nonexistent-model',
+    });
+
+    // Verified against the DISCOVERED model chat will actually call —
+    // never a false pass for a model generation cannot use.
+    expect(result).toEqual({ valid: true, model: 'gemini-2.5-flash' });
+    expect(getResolvedGeminiModel(SECRET)).toBe('gemini-2.5-flash');
+    clearAllResolvedGeminiModelsForTests();
+  });
+
+  it('configured-model 404 with no discoverable Flash model → unavailable (not false-valid)', async () => {
+    clearAllResolvedGeminiModelsForTests();
+    const fetchFn = vi.fn(async (url: string) => {
+      if (String(url).includes('/v1beta/models?')) {
+        return { ok: true, status: 200, json: async () => ({ models: [] }) };
+      }
+      return {
+        ok: false,
+        status: 404,
+        json: async () => ({ error: { status: 'NOT_FOUND', message: 'model not found' } }),
+      };
+    }) as unknown as typeof fetch;
+
+    const result = await verifyGeminiApiKey(SECRET, {
+      fetchFn,
+      model: 'gemini-nonexistent-model',
+    });
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.kind).toBe('unavailable');
   });
 });
 

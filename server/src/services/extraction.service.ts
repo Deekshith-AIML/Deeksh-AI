@@ -49,7 +49,7 @@ export const MAX_EXTRACTED_FACTS = 10;
 // NOTE: duplicated (not imported) from ai.service to keep this module free
 // of the chat stack — the worker imports this file, not the reverse.
 const GEMINI_OPENAI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
-const DEFAULT_EXTRACTION_MODEL = 'gemini-3.8-flash';
+const DEFAULT_EXTRACTION_MODEL = 'gemini-2.5-flash';
 
 export type ExtractionErrorCode =
   | 'LLM_FAILED'

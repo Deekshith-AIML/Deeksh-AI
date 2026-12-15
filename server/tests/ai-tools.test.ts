@@ -386,14 +386,29 @@ describe('tool loop bounds and upstream errors', () => {
         { status: 404, code: 'model_not_found' },
       ),
     );
+    // Discovery finds no candidates (deterministic, offline), so the
+    // mapped 404 surfaces after Ollama fallback also fails on the mock.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ models: [] }),
+        text: async () => '',
+      })),
+    );
 
-    await expect(
-      chat(fakeCreateUserScopedClient(TOKEN), USER, 'hi'),
-    ).rejects.toMatchObject({
-      name: 'AiServiceError',
-      statusCode: 502,
-      message: 'The configured AI model is unavailable. Please contact the site operator.',
-    });
+    try {
+      await expect(
+        chat(fakeCreateUserScopedClient(TOKEN), USER, 'hi'),
+      ).rejects.toMatchObject({
+        name: 'AiServiceError',
+        statusCode: 502,
+        message: 'The configured AI model is unavailable. Please contact the site operator.',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('redacts API keys from server-side logs of upstream failures', async () => {
@@ -474,7 +489,7 @@ describe('Gemini provider configuration', () => {
     expect(JSON.parse(String(toolMsg!.content)).success).toBe(true);
   });
 
-  it('defaults to gemini-3.8-flash when GEMINI_MODEL is not set', async () => {
+  it('defaults to gemini-2.5-flash when GEMINI_MODEL is not set', async () => {
     vi.resetModules();
     const previous = process.env.GEMINI_MODEL;
     delete process.env.GEMINI_MODEL;
@@ -483,7 +498,7 @@ describe('Gemini provider configuration', () => {
       await fresh.chat(fakeCreateUserScopedClient(TOKEN), USER, 'hello');
       const params = openaiCreate.mock.calls.at(-1)?.[0] as { model: string };
       expect(params.model).toBe(DEFAULT_GEMINI_MODEL);
-      expect(params.model).toBe('gemini-3.8-flash');
+      expect(params.model).toBe('gemini-2.5-flash');
     } finally {
       if (previous === undefined) delete process.env.GEMINI_MODEL;
       else process.env.GEMINI_MODEL = previous;

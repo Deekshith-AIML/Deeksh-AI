@@ -54,6 +54,7 @@ import {
   createCompletionWithFallback,
   lastUsedProvider,
 } from '../src/services/ai.service.js';
+import { clearAllResolvedGeminiModelsForTests } from '../src/services/byok.service.js';
 import {
   resolveEmailProviderChoice,
   getEmailProvider,
@@ -489,21 +490,87 @@ describe('chat error mapping exposes the retryable flag (P4)', () => {
     expect(out.choices[0]?.message?.content).toBe('local reply');
   });
 
-  it('a BYOK-key Gemini 404 does NOT fall back under auto (user key problem surfaces)', async () => {
+  it('BYOK 404 on the configured model discovers a working Flash model and succeeds (cached 1h)', async () => {
     vi.stubEnv('LLM_PROVIDER', 'auto');
     vi.stubEnv('NODE_ENV', 'development');
-    openaiCreate.mockRejectedValue(
-      Object.assign(new Error('The model `gemini-x` was not found.'), { status: 404 }),
-    );
-
-    await expect(
-      createCompletionWithFallback(CHAT_PARAMS, { geminiApiKey: 'AIzaByokUserKeyForTest123456' }),
-    ).rejects.toMatchObject({
-      name: 'AiServiceError',
-      statusCode: 502,
-      message: 'The configured AI model is unavailable. Please contact the site operator.',
+    clearAllResolvedGeminiModelsForTests();
+    const KEY = 'AIzaByokUserKeyForTest123456';
+    const fetchSpy = vi.fn(async (url: string) => {
+      if (String(url).includes('/v1beta/models?')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+            ],
+          }),
+          text: async () => '',
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
     });
-    expect(openaiCreate).toHaveBeenCalledTimes(1);
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      openaiCreate
+        .mockReset()
+        .mockRejectedValueOnce(
+          Object.assign(new Error('The model `gemini-test` was not found.'), { status: 404 }),
+        )
+        .mockResolvedValue(assistantReply('via discovered model'));
+
+      const out = await createCompletionWithFallback(CHAT_PARAMS, { geminiApiKey: KEY });
+
+      expect(out.choices[0]?.message?.content).toBe('via discovered model');
+      expect(openaiCreate).toHaveBeenCalledTimes(2);
+      const retryParams = openaiCreate.mock.calls[1]![0] as { model?: string };
+      expect(retryParams.model).toBe('gemini-2.5-flash');
+
+      // Cached: the next call goes straight to the discovered model with
+      // zero additional discovery fetches.
+      openaiCreate.mockClear();
+      fetchSpy.mockClear();
+      await createCompletionWithFallback(CHAT_PARAMS, { geminiApiKey: KEY });
+      const cachedParams = openaiCreate.mock.calls[0]![0] as { model?: string };
+      expect(cachedParams.model).toBe('gemini-2.5-flash');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      clearAllResolvedGeminiModelsForTests();
+    }
+  });
+
+  it('BYOK 404 with discovery exhausted falls back to Ollama under auto (never dead-ends)', async () => {
+    vi.stubEnv('LLM_PROVIDER', 'auto');
+    vi.stubEnv('NODE_ENV', 'development');
+    clearAllResolvedGeminiModelsForTests();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ models: [] }),
+        text: async () => '',
+      })),
+    );
+    try {
+      openaiCreate
+        .mockReset()
+        .mockRejectedValueOnce(Object.assign(new Error('model not found'), { status: 404 }))
+        .mockResolvedValueOnce(assistantReply('local reply'));
+
+      const out = await createCompletionWithFallback(CHAT_PARAMS, {
+        geminiApiKey: 'AIzaByokUserKeyForTest123456',
+      });
+
+      expect(out.choices[0]?.message?.content).toBe('local reply');
+      expect(lastUsedProvider).toBe('ollama');
+      expect(openaiCreate).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      clearAllResolvedGeminiModelsForTests();
+    }
   });
 
   it('explicit LLM_PROVIDER=gemini never falls back on 404', async () => {

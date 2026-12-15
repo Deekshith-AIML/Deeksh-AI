@@ -55,7 +55,17 @@ import { searchWeb } from './search.service.js';
 import { resolveMediaTrack, type MediaPlatform } from './media.service.js';
 import { resolveTargetUrl } from './url.service.js';
 import { validateEmailDraft } from './email.service.js';
-import { normalizeGeminiApiKey } from './byok.service.js';
+import {
+  normalizeGeminiApiKey,
+  DEFAULT_GEMINI_MODEL,
+  resolveConfiguredGeminiModel,
+  discoverGenerateContentFlashModels,
+  getResolvedGeminiModel,
+  setResolvedGeminiModel,
+  clearResolvedGeminiModel,
+} from './byok.service.js';
+
+export { DEFAULT_GEMINI_MODEL };
 import type { ChatResponse, ClientAction, DocumentSource, MessageRole, Task } from '../../../shared/types.js';
 
 // ---------------------------------------------------------------------------
@@ -72,8 +82,11 @@ import type { ChatResponse, ClientAction, DocumentSource, MessageRole, Task } fr
 export const GEMINI_OPENAI_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/openai/';
 
-/** Default Gemini model when `GEMINI_MODEL` is not configured. */
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+/**
+ * Default Gemini model comes from byok.service (shared resolution chain
+ * with key verification): current Flash default when `GEMINI_MODEL` is
+ * unset, with runtime discovery+cache when it 404s. Re-exported above.
+ */
 
 /** Ollama OpenAI-compatible base URL (local). */
 export const OLLAMA_OPENAI_BASE_URL =
@@ -83,7 +96,7 @@ export const OLLAMA_OPENAI_BASE_URL =
 export const DEFAULT_OLLAMA_MODEL = 'mistral:latest';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_MODEL = process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL;
+const GEMINI_MODEL = resolveConfiguredGeminiModel();
 /** Optional override (e.g. regional endpoints or a local mock server). */
 const GEMINI_BASE_URL = process.env.GEMINI_BASE_URL ?? GEMINI_OPENAI_BASE_URL;
 
@@ -228,6 +241,12 @@ export class AiServiceError extends Error {
      * 429/5xx/timeout failures are `true`.
      */
     public readonly retryable: boolean = statusCode === 429 || statusCode === 504 || statusCode >= 500,
+    /**
+     * True when Gemini reported the requested model itself unavailable
+     * (404/NOT_FOUND) — drives the discovery-retry loop in
+     * createCompletionWithProvider (try other Flash models for the key).
+     */
+    public readonly modelUnavailable: boolean = false,
   ) {
     super(message);
     this.name = 'AiServiceError';
@@ -1157,19 +1176,7 @@ function sanitizeForLog(err: unknown, secret?: string | null): string {
  * transient rate limiting, upstream outages, and timeouts. Client messages
  * are accurate but contain no upstream details or secrets.
  */
-function mapUpstreamError(
-  err: unknown,
-  options?: {
-    /**
-     * True when the failed call used the SERVER's env Gemini key (no
-     * per-request BYOK key). Under LLM_PROVIDER=auto, 404 model/auth
-     * failures on the server key fall back to local Ollama; a user's own
-     * BYOK key 404 must surface as an error instead (their key/model is
-     * the problem, and silently using Ollama would hide that).
-     */
-    modelFallbackEligible?: boolean;
-  },
-): AiServiceError {
+function mapUpstreamError(err: unknown): AiServiceError {
   if (err instanceof OpenAI.APIConnectionTimeoutError) {
     return new AiServiceError('The AI service timed out. Please try again.', 504, true, true, true);
   }
@@ -1204,13 +1211,13 @@ function mapUpstreamError(
   }
 
   // Configured model missing/retired (typo in GEMINI_MODEL, etc.), or an
-  // auth failure the endpoint surfaces as 404. Fallback-hardening: on the
-  // SERVER key under auto this IS fallback-eligible (local Ollama needs
-  // neither the key nor the model), so a dead server credential/model can
-  // never hard-502 chat. On a BYOK key it stays ineligible — the user's
-  // own key/model problem must surface. (createCompletionWithFallback
-  // still gates the actual fallback on the raw LLM_PROVIDER flag, so an
-  // explicit LLM_PROVIDER=gemini deployment never falls back.)
+  // auth failure the endpoint surfaces as 404. createCompletionWithProvider
+  // intercepts modelUnavailable errors FIRST and retries with discovered
+  // generateContent Flash models for this key (cached 1h on success);
+  // only when discovery is exhausted does this error reach the fallback
+  // decision — where it IS fallback-eligible (local Ollama needs neither
+  // the key nor the model), gated as always by the raw LLM_PROVIDER flag
+  // in createCompletionWithFallback (explicit `gemini` never falls back).
   if (
     status === 404 ||
     detail.includes('model_not_found') ||
@@ -1222,8 +1229,9 @@ function mapUpstreamError(
       'The configured AI model is unavailable. Please contact the site operator.',
       502,
       true,
-      options?.modelFallbackEligible === true,
+      true, // fallback eligible AFTER discovery exhaustion (see above)
       retryable, // false: a retired model never comes back on retry
+      true, // modelUnavailable — drives the discovery-retry loop
     );
   }
 
@@ -1300,36 +1308,74 @@ async function createCompletionWithProvider(
   params: CompletionParams,
   geminiApiKey?: string | null,
 ): Promise<OpenAI.Chat.ChatCompletion> {
-  const client = provider === 'gemini' ? getGeminiClient(geminiApiKey) : getOllamaClient();
-  const model = provider === 'gemini' ? GEMINI_MODEL : OLLAMA_MODEL;
-  
-  try {
-    const result = await client.chat.completions.create({
-      ...params,
-      model,
-      // Local Ollama: keep the model resident for 30m so follow-up turns
-      // never pay a cold reload after idle, and bound reply length.
-      ...(provider === 'ollama'
-        ? { keep_alive: '30m', max_tokens: params.max_tokens ?? 1024 }
-        : {}),
-    } as CompletionParams);
-    lastUsedProvider = provider;
-    return result as OpenAI.Chat.ChatCompletion;
-  } catch (err) {
-    // Log full details server-side only, with any API keys redacted
-    // (including this request's BYOK key, whatever its shape).
-    console.error(`[ai.service] ${provider} request failed:`, sanitizeForLog(err, geminiApiKey));
-    
-    if (provider === 'gemini') {
-      throw mapUpstreamError(err, {
-        modelFallbackEligible: normalizeGeminiApiKey(geminiApiKey) === null,
-      });
-    } else {
-      // For Ollama, create a generic error
+  if (provider === 'ollama') {
+    const client = getOllamaClient();
+    try {
+      const result = await client.chat.completions.create({
+        ...params,
+        model: OLLAMA_MODEL,
+        // Local Ollama: keep the model resident for 30m so follow-up turns
+        // never pay a cold reload after idle, and bound reply length.
+        keep_alive: '30m',
+        max_tokens: params.max_tokens ?? 1024,
+      } as CompletionParams);
+      lastUsedProvider = provider;
+      return result as OpenAI.Chat.ChatCompletion;
+    } catch (err) {
+      console.error(`[ai.service] ollama request failed:`, sanitizeForLog(err, geminiApiKey));
       const msg = err instanceof Error ? err.message : String(err);
       throw new AiServiceError(`Ollama request failed: ${msg}`, 502);
     }
   }
+
+  // Gemini: same resolution chain as key verification — cached resolved
+  // model for this key (1h), else the configured model; on a model-404,
+  // discover this key's generateContent Flash models and retry through
+  // them (caching the first that works). Only when discovery is
+  // exhausted does the mapped error propagate to provider fallback.
+  const client = getGeminiClient(geminiApiKey);
+  const keyForCache = normalizeGeminiApiKey(geminiApiKey) ?? (GEMINI_API_KEY as string);
+  const tried = new Set<string>();
+  let model = getResolvedGeminiModel(keyForCache) ?? GEMINI_MODEL;
+  let candidates: string[] | null = null;
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    tried.add(model);
+    try {
+      const result = await client.chat.completions.create({
+        ...params,
+        model,
+      } as CompletionParams);
+      if (model !== GEMINI_MODEL) {
+        setResolvedGeminiModel(keyForCache, model);
+      }
+      lastUsedProvider = provider;
+      return result as OpenAI.Chat.ChatCompletion;
+    } catch (err) {
+      // Log full details server-side only, with any API keys redacted
+      // (including this request's BYOK key, whatever its shape).
+      console.error(`[ai.service] gemini request failed:`, sanitizeForLog(err, geminiApiKey));
+      const mapped = mapUpstreamError(err);
+      if (!mapped.modelUnavailable) throw mapped;
+
+      clearResolvedGeminiModel(keyForCache);
+      if (candidates === null) {
+        candidates = await discoverGenerateContentFlashModels(keyForCache, {
+          timeoutMs: 2_500,
+        });
+        if (candidates.length > 0) {
+          console.warn(
+            `[ai.service] model ${model} unavailable; discovered Flash candidates: ${candidates.slice(0, 3).join(', ')}`,
+          );
+        }
+      }
+      const next = candidates.find((c) => !tried.has(c));
+      if (!next) throw mapped;
+      model = next;
+    }
+  }
+  // Unreachable: the loop either returns or throws mapped on exhaustion.
+  throw new AiServiceError('The configured AI model is unavailable. Please contact the site operator.', 502, true, true, false, true);
 }
 
 /**
