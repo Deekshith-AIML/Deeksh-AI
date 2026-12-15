@@ -287,6 +287,24 @@ export interface ChatThreadSummary {
   updated_at: string;
 }
 
+/** Minimal task ref returned when a chat turn creates a task. */
+export interface CreatedTaskRef {
+  id: string;
+  title: string;
+  priority: string;
+  status: string;
+  due_date: string | null;
+}
+
+/** Minimal reminder ref returned when a chat turn creates a reminder. */
+export interface CreatedReminderRef {
+  id: string;
+  title: string;
+  reminder_at: string;
+  status: string;
+  task_id: string | null;
+}
+
 /** Successful response returned by `POST /api/chat`. */
 export interface ChatResponse {
   reply: string;
@@ -302,6 +320,10 @@ export interface ChatResponse {
   tasks_changed?: boolean;
   /** Client-side actions (e.g. PLAY_MEDIA → mini-player). */
   client_actions?: ClientAction[];
+  /** Tasks created by this turn — triggers an immediate task-store refresh. */
+  createdTasks?: CreatedTaskRef[];
+  /** Reminders created by this turn — triggers an immediate reminder refresh. */
+  createdReminders?: CreatedReminderRef[];
   /** Conversation thread this turn belongs to (persistent chat context). */
   threadId?: string;
   /** Memories auto-saved from this turn (created/updated). */

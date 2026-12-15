@@ -105,3 +105,51 @@ export function buildContextualSearchQuery(
 
   return [topic, core].filter(Boolean).join(' ').trim();
 }
+
+// ---------------------------------------------------------------------------
+// Pure task/reminder ACTION intents: skip RAG, prefer deterministic tools
+// ---------------------------------------------------------------------------
+
+/**
+ * Direct task/reminder/calendar action commands: "add a … task",
+ * "create a task", "remind me …", "set a reminder", "schedule …".
+ * These turns must create data — grounding them in retrieved document
+ * chunks only distracts small models (it once printed raw [S#] chunks
+ * into the reply and no tool ever fired).
+ */
+const TASK_ACTION_RE =
+  /\b(?:add|create|make|new|set|schedule)\b[^.?!]{0,60}?\b(?:task|todo|reminder)\b/i;
+const REMIND_ME_RE = /\bremind\s+me\b/i;
+const SCHEDULE_RE = /\bschedule\b/i;
+
+/** True when the message is a direct task/reminder/schedule action command. */
+export function isTaskReminderActionIntent(message: string): boolean {
+  return TASK_ACTION_RE.test(message) || REMIND_ME_RE.test(message) || SCHEDULE_RE.test(message);
+}
+
+/**
+ * Explicit document/note/URL reference in the message itself ("from my
+ * notes", "based on the PDF", "in the doc", a pasted URL, a filename).
+ * Document *selection* state (document_ids) does NOT count — only words
+ * in this message do.
+ */
+const DOC_REF_RE =
+  /(https?:\/\/|\b[\w\-]+\.pdf\b|\b(?:from|in|based on|according to)\b[^.?!]{0,30}\b(?:notes?|docs?|documents?|pdf|file)\b|\b(?:notes?|docs?|documents?)\b[^.?!]{0,20}\b(?:say|said|write|written|says)\b|\buploaded\b|\battached\b)/i;
+
+/** True when the message explicitly references a document/note/URL. */
+export function hasDocumentReference(message: string): boolean {
+  return DOC_REF_RE.test(message);
+}
+
+/**
+ * A pure action intent: task/reminder command with NO document
+ * reference. RAG injection (knowledge [N#] + document [S#]) is skipped
+ * for these turns, and the deterministic action fallback may execute
+ * without an LLM round-trip.
+ */
+export function isPureActionIntent(message: string): boolean {
+  return isTaskReminderActionIntent(message) && !hasDocumentReference(message);
+}
+
+/** Strict relevance floor for RAG injection on action intents that DO reference documents. */
+export const ACTION_RAG_SCORE_THRESHOLD = 0.62;

@@ -218,8 +218,11 @@ describe('slash-command fast path (POST /api/chat)', () => {
     expect(fakeDb.tasks.find((t) => t.id === bTask.id)!.status).toBe('todo');
   });
 
-  it('non-slash messages still go through the LLM', async () => {
-    const res = await postChat('create a task to buy milk');
+  it('non-slash, non-action messages still go through the LLM', async () => {
+    // NOTE: "create a task …" is now a pure action intent served by the
+    // deterministic fallback before the LLM (see action-fallback tests);
+    // conversational messages still reach the model untouched.
+    const res = await postChat('hello, how are you today?');
 
     expect(res.status).toBe(200);
     expect(res.body.reply).toBe('LLM reply');

@@ -158,10 +158,13 @@ describe('chat identity isolation', () => {
       )
       .mockResolvedValueOnce(assistantReply('Created the task.'));
 
+    // Wording deliberately avoids pure-action phrasing ("remind me …"
+    // would take the deterministic fallback, not the LLM tool layer
+    // under test here).
     const res = await request(app)
       .post('/api/chat')
       .set(authA())
-      .send({ message: 'Remind me to buy milk tomorrow' });
+      .send({ message: 'Please handle buying milk for tomorrow in whatever way works' });
 
     expect(res.status).toBe(200);
     expect(res.body.reply).toBe('Created the task.');

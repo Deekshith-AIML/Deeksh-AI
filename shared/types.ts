@@ -307,6 +307,14 @@ export interface ChatResponse {
    * client executes these locally — currently the YouTube mini-player.
    */
   client_actions?: ClientAction[];
+  /**
+   * Tasks created by this turn (LLM `create_task` tool or the
+   * deterministic action fallback). The client re-fetches the task
+   * store when present so sidebar counters update immediately.
+   */
+  createdTasks?: CreatedTaskRef[];
+  /** Reminders created by this turn; same live-refresh contract. */
+  createdReminders?: CreatedReminderRef[];
   /** Conversation thread this turn belongs to (persistent chat context). */
   threadId?: string;
   /** Smart auto-generated thread title when one was just created this turn. */
@@ -321,6 +329,24 @@ export interface ChatResponse {
   memoriesSaved?: SavedMemoryRef[];
   /** Alias of memoriesSaved (same payload, spec-facing name). */
   savedMemories?: SavedMemoryRef[];
+}
+
+/** Minimal task ref returned when a chat turn creates a task. */
+export interface CreatedTaskRef {
+  id: string;
+  title: string;
+  priority: string;
+  status: string;
+  due_date: string | null;
+}
+
+/** Minimal reminder ref returned when a chat turn creates a reminder. */
+export interface CreatedReminderRef {
+  id: string;
+  title: string;
+  reminder_at: string;
+  status: string;
+  task_id: string | null;
 }
 
 /** One memory this chat turn created or updated via auto-extraction. */

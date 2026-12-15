@@ -66,7 +66,12 @@ import {
 } from './byok.service.js';
 
 export { DEFAULT_GEMINI_MODEL };
-import type { ChatResponse, ClientAction, DocumentSource, MessageRole, Task } from '../../../shared/types.js';
+import type { ChatResponse, ClientAction, CreatedReminderRef, CreatedTaskRef, DocumentSource, MessageRole, Task } from '../../../shared/types.js';
+import {
+  ACTION_RAG_SCORE_THRESHOLD,
+  isPureActionIntent,
+  isTaskReminderActionIntent,
+} from './intent.service.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -1983,6 +1988,26 @@ function repairToolCalls(message: ChatCompletionMessage): ChatCompletionMessage 
   };
 }
 
+/**
+ * Strip raw retrieval-context echoes from a model reply. Small models
+ * sometimes regurgitate the injected `<document_context>` block (or
+ * `[S1] file: …` chunk lines) verbatim into the user-facing text —
+ * internal context must never be echoed raw. Legitimate inline
+ * citations ("…published in June [S1].") are preserved.
+ */
+export function stripRawContextEchoes(text: string): string {
+  const withoutBlock = text.replace(/<document_context[^>]*>[\s\S]*?<\/document_context>/gi, '');
+  const kept = withoutBlock
+    .split('\n')
+    .filter((line) => {
+      if (/^\s*\[(?:S|N)\d+\]\s+(?:file:|https?:\/\/)/i.test(line)) return false;
+      // Line-leading marker followed by a long "title: dump" payload.
+      if (/^\s*\[(?:S|N)\d+\]\s+\S[^:\n]{1,80}:\s+\S/.test(line) && line.length > 120) return false;
+      return true;
+    });
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 // ---------------------------------------------------------------------------
 // Few-shot tool demonstration (chat reliability fix)
 // ---------------------------------------------------------------------------
@@ -2293,13 +2318,20 @@ export async function chat(
       hasReadyDocs = false;
     }
 
+    // Pure task/reminder action commands NEVER pull document RAG —
+    // not even when documents were selected in the UI (selection is not
+    // a reference in this message). Action commands that DO reference a
+    // document face the strict relevance floor instead of the default.
+    const pureActionIntent = isPureActionIntent(message);
     const shouldRetrieve =
-      hasReadyDocs && (explicitIds.length > 0 || forceDocs || hasDocCue);
+      !pureActionIntent && hasReadyDocs && (explicitIds.length > 0 || forceDocs || hasDocCue);
 
     if (shouldRetrieve) {
       const hits = await documentRetrieval.searchDocumentChunks(client, userId, queryEmbedding, {
         documentIds: explicitIds.length > 0 ? explicitIds : undefined,
-        threshold: config.retrievalThreshold,
+        threshold: isTaskReminderActionIntent(message)
+          ? ACTION_RAG_SCORE_THRESHOLD
+          : config.retrievalThreshold,
         maxResults: config.chatTopK,
       });
 
@@ -2364,6 +2396,10 @@ export async function chat(
   let toolRoundProvider: 'gemini' | 'ollama' | 'mock' = 'gemini';
   // Client actions emitted by tools this turn (play_media → mini-player).
   const clientActions: ClientAction[] = [];
+  // Tasks/reminders created by tools this turn (surfaced to the client so
+  // sidebar counters refresh immediately, like the deterministic path).
+  const createdTasks: CreatedTaskRef[] = [];
+  const createdReminders: CreatedReminderRef[] = [];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const completion = await createCompletionWithFallback({
@@ -2418,6 +2454,23 @@ export async function chat(
       if (outcome.clientAction) {
         clientActions.push(outcome.clientAction);
       }
+      if (toolCall.function?.name === 'create_task') {
+        try {
+          const parsedOutcome = JSON.parse(outcome.content) as {
+            success?: boolean;
+            task?: CreatedTaskRef;
+            reminder?: CreatedReminderRef;
+          };
+          if (parsedOutcome.success && parsedOutcome.task) {
+            createdTasks.push(parsedOutcome.task);
+          }
+          if (parsedOutcome.success && parsedOutcome.reminder) {
+            createdReminders.push(parsedOutcome.reminder);
+          }
+        } catch {
+          // Non-JSON tool outcome — nothing verifiable to surface.
+        }
+      }
       messages.push({
         role: 'tool',
         tool_call_id: toolCall.id,
@@ -2448,6 +2501,12 @@ export async function chat(
       : undefined;
   }
 
+  // Never echo raw retrieval context into the user-facing reply.
+  if (finalContent) {
+    const stripped = stripRawContextEchoes(finalContent);
+    finalContent = stripped.length > 0 ? stripped : null;
+  }
+
   // Validate citations: drop any markers the model invented.
   if (documentSources.length > 0 && finalContent) {
     const sourceMap = buildSourceMap(documentSources);
@@ -2468,6 +2527,9 @@ export async function chat(
     sources: documentSources.length > 0 ? documentSources : undefined,
     document_context_used: documentContextUsed,
     client_actions: clientActions.length > 0 ? clientActions : undefined,
+    ...(createdTasks.length > 0 ? { createdTasks } : {}),
+    ...(createdReminders.length > 0 ? { createdReminders } : {}),
+    ...(createdTasks.length > 0 ? { tasks_changed: true } : {}),
     ...(options?.threadId ? { threadId: options.threadId } : {}),
   };
 }

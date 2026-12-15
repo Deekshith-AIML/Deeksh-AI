@@ -32,7 +32,14 @@ import {
   shouldGateToolsForFollowUp,
   isFactualFollowUp,
   buildContextualSearchQuery,
+  isPureActionIntent,
+  isTaskReminderActionIntent,
+  ACTION_RAG_SCORE_THRESHOLD,
 } from '../services/intent.service.js';
+import {
+  executeDeterministicTaskReminder,
+  buildDeterministicReply,
+} from '../services/action-fallback.service.js';
 import { GEMINI_API_KEY_HEADER, normalizeGeminiApiKey } from '../services/byok.service.js';
 import {
   shouldAutoExtract,
@@ -96,6 +103,12 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     //     instantly without an LLM round-trip.
     const slash: SlashCommand | null = parseSlashCommand(userMessage);
 
+    // Pure task/reminder action intent ("add a … task … remind me …",
+    // no document reference): RAG injection is skipped entirely and the
+    // deterministic action fallback (below) creates the task/reminder
+    // without depending on the LLM emitting a tool call.
+    const pureActionIntent = !slash && isPureActionIntent(userMessage);
+
     // 5a-bis. Seamless URL auto-ingest: a URL pasted into a regular chat
     //     message is indexed immediately (YouTube-aware, SSRF-guarded),
     //     noted in the thread, and its chunks ground THIS reply. Failures
@@ -148,10 +161,15 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     let knowledgeContext: string | null = null;
     let webContext: string | null = null;
     let disableTools = false;
-    if (!slash) {
+    if (!slash && !pureActionIntent) {
       try {
         const hits = await knowledgeService.searchKnowledge(db, userId, userMessage, 3);
-        const relevant = hits.filter((h) => h.score >= knowledgeService.KNOWLEDGE_SCORE_THRESHOLD);
+        // Action intents that DO reference a document face the strict
+        // 0.62 relevance floor; ordinary questions keep the default.
+        const scoreFloor = isTaskReminderActionIntent(userMessage)
+          ? ACTION_RAG_SCORE_THRESHOLD
+          : knowledgeService.KNOWLEDGE_SCORE_THRESHOLD;
+        const relevant = hits.filter((h) => h.score >= scoreFloor);
         if (relevant.length > 0) {
           knowledgeContext = relevant
             .map((h, i) => `[N${i + 1}] ${h.title}: ${h.snippet}`)
@@ -248,11 +266,60 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
       }
     }
 
+    // 5b-bis. Deterministic action fallback: for pure task/reminder
+    //     commands, parse title/priority/due/offset from the user's own
+    //     words and persist directly — the LLM tool layer is bypassed, so
+    //     a model that fails to emit `create_task` (or stamps a cutoff
+    //     year) can no longer leave the user with a hallucinated
+    //     confirmation and unchanged counters. Unparseable shapes fall
+    //     through to the LLM path below.
+    let deterministicResponse: ChatResponse | null = null;
+    if (pureActionIntent) {
+      try {
+        const det = await executeDeterministicTaskReminder(db, userId, userMessage);
+        if (det) {
+          deterministicResponse = {
+            reply: buildDeterministicReply(det),
+            model: 'deterministic-action',
+            document_context_used: false,
+            tasks_changed: true,
+            createdTasks: [
+              {
+                id: det.task.id,
+                title: det.task.title,
+                priority: det.task.priority,
+                status: det.task.status,
+                due_date: det.task.due_date,
+              },
+            ],
+            ...(det.reminder
+              ? {
+                  createdReminders: [
+                    {
+                      id: det.reminder.id,
+                      title: det.reminder.title,
+                      reminder_at: det.reminder.reminder_at,
+                      status: det.reminder.status,
+                      task_id: det.reminder.task_id,
+                    },
+                  ],
+                }
+              : {}),
+          };
+        }
+      } catch (err) {
+        console.warn(
+          '[chat] deterministic action fallback failed (non-fatal, LLM path continues):',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
     // 5c. Otherwise run the OpenAI chat + tool-calling loop, injecting
     //     the thread's rolling summary (system context) + recent turns.
     const baseResponse: ChatResponse = slash
       ? await executeSlashCommand(db, userId, slash)
-      : await aiService.chat(db, userId, userMessage, messageId ?? null, {
+      : deterministicResponse ?? (await aiService.chat(db, userId, userMessage, messageId ?? null, {
           documentIds: parsed.data.document_ids,
           useDocuments: parsed.data.use_documents,
           ...(knowledgeContext ? { knowledgeContext } : {}),
@@ -271,7 +338,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
                   : {}),
               }
             : {}),
-        });
+        }));
 
     // 5d. Inline auto-extraction (LLM turns only): durable personal facts
     //     from substantive user turns are saved (or contradiction-updated)
@@ -333,7 +400,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     //     placeholder, and return it as `threadTitle` for instant sidebar
     //     updates. Best-effort — never blocks or breaks the response.
     let threadTitle: string | undefined;
-    if (thread && !hadTitleBeforeTurn && !slash) {
+    if (thread && !hadTitleBeforeTurn && !slash && !deterministicResponse) {
       try {
         const generated = await contextService.generateSmartThreadTitle(
           db,

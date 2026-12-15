@@ -335,6 +335,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
         void useMemoryStore.getState().fetchMemories();
       }
 
+      // Task/reminder created by this turn (tool call or deterministic
+      // fallback) → refresh both stores NOW so the Tasks Board and
+      // Reminders sidebar counters increment without a reload.
+      if (data.createdTasks?.length) {
+        void useTaskStore.getState().fetchTasks();
+      }
+      if (data.createdReminders?.length) {
+        void useReminderStore.getState().fetchReminders();
+      }
+
       // 4. Client actions: PLAY_MEDIA loads the mini-player; OPEN_URL opens
       //    a new tab (best-effort — popup blockers may stop it, hence the
       //    confirmation pill with a clickable fallback link).
