@@ -223,8 +223,10 @@ describe('voice input graceful degradation', () => {
   it('renders no mic button when SpeechRecognition is unsupported', () => {
     render(<ChatInput />);
     expect(screen.queryByRole('button', { name: /voice input/i })).not.toBeInTheDocument();
-    // The import (paperclip) button is still available.
+    // The import (paperclip) button is still available; the duplicate
+    // 🔗 Add-link composer button was removed (links auto-detect in chat).
     expect(screen.getByRole('button', { name: /Import knowledge/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add link/i })).not.toBeInTheDocument();
   });
 
   it('streams interim + final transcripts into the composer when supported', async () => {

@@ -41,8 +41,14 @@ interface AuthState {
   initialize: () => void;
   /** Email + password sign-in. Returns true on success. */
   signIn: (email: string, password: string) => Promise<boolean>;
-  /** Email + password sign-up. Returns true on success (may require email confirmation). */
-  signUp: (email: string, password: string) => Promise<boolean>;
+  /**
+   * Email + password sign-up. `fullName` (when given) is stored in
+   * Supabase `user_metadata` so the app can greet the user by name.
+   * Returns true on success (may require email confirmation).
+   */
+  signUp: (email: string, password: string, fullName?: string) => Promise<boolean>;
+  /** Send a password-reset email. Returns true when the link was sent. */
+  resetPassword: (email: string) => Promise<boolean>;
   /**
    * Start the Google OAuth login (identity scopes only — never Gmail or
    * Calendar). The browser redirects to Google and back to /auth/callback.
@@ -58,13 +64,17 @@ interface AuthState {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Map Supabase Auth errors to readable, user-facing messages. */
-function friendlyAuthError(message: string): string {
+/** Map Supabase Auth errors to crisp, human-friendly messages. */
+export function friendlyAuthError(message: string): string {
   const m = message.toLowerCase();
-  if (m.includes('invalid login credentials')) return 'Incorrect email or password.';
-  if (m.includes('email not confirmed')) return 'Please confirm your email address first.';
-  if (m.includes('already registered')) return 'An account with this email already exists.';
-  if (m.includes('password should be at least')) return 'Password must be at least 6 characters.';
+  if (m.includes('invalid login credentials'))
+    return 'Incorrect email or password. Please try again.';
+  if (m.includes('email not confirmed'))
+    return 'Please check your inbox and confirm your email before signing in.';
+  if (m.includes('already registered') || m.includes('user already registered'))
+    return 'An account with this email already exists. Please sign in instead.';
+  if (m.includes('password should be at least'))
+    return 'Password must be at least 8 characters.';
   if (m.includes('rate limit')) return 'Too many attempts. Please wait and try again.';
   return message;
 }
@@ -152,10 +162,17 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 
-  signUp: async (email, password) => {
+  signUp: async (email, password, fullName) => {
     set({ isSubmitting: true, error: null, notice: null });
     try {
-      const { data, error } = await getSupabase().auth.signUp({ email, password });
+      const trimmedName = fullName?.trim();
+      const { data, error } = await getSupabase().auth.signUp({
+        email,
+        password,
+        ...(trimmedName
+          ? { options: { data: { full_name: trimmedName } } }
+          : {}),
+      });
       if (error) {
         set({ isSubmitting: false, error: friendlyAuthError(error.message) });
         return false;
@@ -178,6 +195,32 @@ export const useAuthStore = create<AuthState>((set) => ({
       set({
         isSubmitting: false,
         error: err instanceof Error ? err.message : 'Sign-up failed.',
+      });
+      return false;
+    }
+  },
+
+  resetPassword: async (email) => {
+    set({ isSubmitting: true, error: null, notice: null });
+    try {
+      const redirectTo =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}/auth/callback`
+          : undefined;
+      const { error } = await getSupabase().auth.resetPasswordForEmail(email, { redirectTo });
+      if (error) {
+        set({ isSubmitting: false, error: friendlyAuthError(error.message) });
+        return false;
+      }
+      set({
+        isSubmitting: false,
+        notice: 'Password reset link sent — check your inbox.',
+      });
+      return true;
+    } catch (err) {
+      set({
+        isSubmitting: false,
+        error: err instanceof Error ? err.message : 'Could not send the reset link.',
       });
       return false;
     }

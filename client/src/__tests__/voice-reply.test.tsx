@@ -8,8 +8,6 @@
  *     toggling OFF stops playback
  *   - Auto-speak: store speaks new assistant replies only when enabled
  *   - ChatBubble "Read aloud" button speaks/stops per message
- *   - LinkImport (🔗): popover submits URL (+threadId) to ingest-url
- *     and fires the confirmation banner callback
  *
  * `@/lib/api` + `@/lib/supabase` mocked; speechSynthesis stubbed.
  */
@@ -40,7 +38,6 @@ import {
 } from '@/lib/speech';
 import VoiceReplyToggle from '@/components/VoiceReplyToggle';
 import ChatBubble from '@/components/chat/ChatBubble';
-import LinkImport from '@/components/chat/LinkImport';
 import { useChatStore } from '@/store/useChatStore';
 import { useWorkspaceStore, loadVoiceReplyPreference } from '@/store/useWorkspaceStore';
 
@@ -220,47 +217,5 @@ describe('ChatBubble Read aloud', () => {
     delete (window as unknown as Record<string, unknown>).speechSynthesis;
     render(<ChatBubble message={MSG} />);
     expect(screen.queryByRole('button', { name: /Read aloud/i })).not.toBeInTheDocument();
-  });
-});
-
-describe('LinkImport (🔗 popover)', () => {
-  const onImported = vi.fn();
-
-  beforeEach(() => {
-    onImported.mockReset();
-  });
-
-  it('submits the URL with threadId and fires the banner callback', async () => {
-    apiMock.post.mockResolvedValue({
-      data: { ok: true, title: 'Example Article', url: 'https://example.com/a', chunksIndexed: 2 },
-    });
-    render(<LinkImport onImported={onImported} />);
-
-    fireEvent.click(screen.getByRole('button', { name: /Add link/i }));
-    const input = screen.getByLabelText(/Paste a webpage or YouTube URL/i);
-    fireEvent.change(input, { target: { value: 'https://example.com/a' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save & Index/i }));
-
-    await waitFor(() =>
-      expect(apiMock.post).toHaveBeenCalledWith('/notes/ingest-url', {
-        url: 'https://example.com/a',
-        threadId: 't-1',
-      }),
-    );
-    expect(await screen.findByText(/Indexed “Example Article”/)).toBeInTheDocument();
-    expect(onImported).toHaveBeenCalledWith(expect.stringContaining('Example Article'));
-  });
-
-  it('surfaces backend errors without the banner callback', async () => {
-    apiMock.post.mockRejectedValue(new Error('That URL points to a private or local address and is blocked.'));
-    render(<LinkImport onImported={onImported} />);
-
-    fireEvent.click(screen.getByRole('button', { name: /Add link/i }));
-    const input = screen.getByLabelText(/Paste a webpage or YouTube URL/i);
-    fireEvent.change(input, { target: { value: 'http://127.0.0.1/x' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save & Index/i }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(/private or local/);
-    expect(onImported).not.toHaveBeenCalled();
   });
 });

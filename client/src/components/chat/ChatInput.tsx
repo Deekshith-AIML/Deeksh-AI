@@ -21,7 +21,6 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { Mic, MicOff, Send } from 'lucide-react';
 import { useChatStore } from '@/store/useChatStore';
 import KnowledgeImport from './KnowledgeImport';
-import LinkImport from './LinkImport';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
@@ -236,9 +235,8 @@ export function ChatInput() {
         onSubmit={handleSubmit}
         className="glass flex items-center gap-2 rounded-2xl border border-line p-2 shadow-elevated transition-shadow focus-within:ring-2 focus-within:ring-accent"
       >
-        {/* Knowledge import (file upload) + quick 🔗 link indexing */}
+        {/* Knowledge import (📎 file upload — links auto-detect in chat) */}
         <KnowledgeImport onImported={addLocalAssistantMessage} />
-        <LinkImport onImported={addLocalAssistantMessage} />
         {/* Voice input — only rendered when the browser supports it. */}
         {voiceSupported && (
           <div className="flex items-center gap-1.5">
