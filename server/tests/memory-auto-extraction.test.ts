@@ -54,6 +54,7 @@ import app from '../src/app.js';
 import {
   shouldAutoExtract,
   parseExtractedFacts,
+  heuristicExtractFacts,
   autoExtractAndSave,
 } from '../src/services/auto-extraction.service.js';
 import { retrieveMemories, updateMemorySettings } from '../src/services/memory.service.js';
@@ -165,6 +166,7 @@ describe('shouldAutoExtract gate', () => {
     'Please remember that I am allergic to peanuts from now on.',
     'Actually my final project demo got moved to December 28, 2026.',
     'My interview got rescheduled to next week.',
+    'Hi DEEKSH, my final B.Tech project review is on January 4th and I am preparing for GATE 2027.',
   ])('extracts from: %s', (message) => {
     expect(shouldAutoExtract(message)).toBe(true);
   });
@@ -191,6 +193,29 @@ describe('parseExtractedFacts', () => {
 // ---------------------------------------------------------------------------
 // Hybrid scoring units
 // ---------------------------------------------------------------------------
+
+describe('heuristicExtractFacts (deterministic safety net)', () => {
+  it('extracts event deadlines from explicit statements', () => {
+    const facts = heuristicExtractFacts(
+      'Hi DEEKSH, my final B.Tech project review is on January 4th and my semester exam starts on January 6th.',
+    );
+    expect(facts.some((f) => f.category === 'deadline' && f.fact.includes('January 4'))).toBe(true);
+    expect(facts.some((f) => f.category === 'deadline' && f.fact.includes('January 6'))).toBe(true);
+  });
+
+  it('extracts studying goals and roll numbers', () => {
+    const facts = heuristicExtractFacts(
+      'I am preparing for GATE 2027 and my roll number is 23BD1A6601.',
+    );
+    expect(facts.some((f) => f.category === 'commitment' && f.fact.includes('GATE 2027'))).toBe(true);
+    expect(facts.some((f) => f.fact.includes('23BD1A6601'))).toBe(true);
+  });
+
+  it('returns [] for greetings and generic questions', () => {
+    expect(heuristicExtractFacts('hello there, how are you today?')).toEqual([]);
+    expect(heuristicExtractFacts('what is the weather today?')).toEqual([]);
+  });
+});
 
 describe('hybrid search scoring', () => {
   it('keywordScore rewards exact digit-token matches over partial overlap', () => {
@@ -248,6 +273,39 @@ describe('auto-extraction over HTTP chat', () => {
     expect(ctorOptions.filter((o) => o.apiKey === SECRET).length).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(fakeDb)).not.toContain(SECRET);
     expect(JSON.stringify(res.body)).not.toContain(SECRET);
+  });
+
+  it('conversational milestone+goal: heuristic net persists facts when LLM extraction is empty (BYOK)', async () => {
+    // Chat reply, then extraction returns [] (quota/empty simulation),
+    // then the thread-title call. The deterministic heuristic must still
+    // capture the January 4th review and the GATE 2027 goal.
+    openaiCreate.mockReset();
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply('Noted — January 4th review and GATE prep.'))
+      .mockResolvedValueOnce(assistantReply('[]'))
+      .mockResolvedValue(assistantReply('B.Tech Review Plan'));
+    ctorOptions.length = 0;
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set(auth())
+      .set('x-gemini-api-key', SECRET)
+      .send({
+        message:
+          'Hi DEEKSH, my final B.Tech project review is on January 4th and I am preparing for GATE 2027.',
+      });
+
+    expect(res.status).toBe(200);
+    const saved: Array<{ fact: string; action: string }> = res.body.savedMemories ?? [];
+    expect(saved.length).toBeGreaterThanOrEqual(2);
+    expect(saved.some((s) => s.fact.includes('January 4'))).toBe(true);
+    expect(saved.some((s) => s.fact.includes('GATE 2027'))).toBe(true);
+    // Alias parity: savedMemories mirrors memoriesSaved exactly.
+    expect(res.body.savedMemories).toEqual(res.body.memoriesSaved);
+    // Persisted + BYOK used for the extraction call (2nd provider call).
+    expect(fakeDb.memories.some((m) => m.content.includes('January 4'))).toBe(true);
+    expect(fakeDb.memories.some((m) => m.content.includes('GATE 2027'))).toBe(true);
+    expect(ctorOptions[1]?.apiKey).toBe(SECRET);
   });
 
   it('skips extraction entirely on trivial turns (single LLM call, no memoriesSaved)', async () => {

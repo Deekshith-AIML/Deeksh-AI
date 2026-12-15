@@ -27,6 +27,7 @@ import api from '@/lib/api';
 import { useTaskStore } from './useTaskStore';
 import { useReminderStore } from './useReminderStore';
 import { useDocumentStore } from './useDocumentStore';
+import { useMemoryStore } from './useMemoryStore';
 import { useWorkspaceStore } from './useWorkspaceStore';
 import { speakText, stopSpeaking } from '@/lib/speech';
 import type {
@@ -301,7 +302,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 isLoading: false,
                 sources: data.sources,
                 client_actions: data.client_actions,
-                memoriesSaved: data.memoriesSaved,
+                memoriesSaved: data.memoriesSaved ?? data.savedMemories,
               }
             : m,
         ),
@@ -316,6 +317,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
       if (data.notice) {
         get().addLocalAssistantMessage(data.notice);
+      }
+      // Memory saved this turn → refresh the memory store immediately so
+      // the sidebar Memory badge reflects the new count without reload.
+      if (data.savedMemories?.length || data.memoriesSaved?.length) {
+        void useMemoryStore.getState().fetchMemories();
       }
 
       // 4. Client actions: PLAY_MEDIA loads the mini-player; OPEN_URL opens

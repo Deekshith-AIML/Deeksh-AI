@@ -319,6 +319,8 @@ export interface ChatResponse {
    * was extracted. The UI surfaces these as "Remembered" pills.
    */
   memoriesSaved?: SavedMemoryRef[];
+  /** Alias of memoriesSaved (same payload, spec-facing name). */
+  savedMemories?: SavedMemoryRef[];
 }
 
 /** One memory this chat turn created or updated via auto-extraction. */

@@ -304,6 +304,8 @@ export interface ChatResponse {
   threadId?: string;
   /** Memories auto-saved from this turn (created/updated). */
   memoriesSaved?: SavedMemoryRef[];
+  /** Alias of memoriesSaved (same payload, spec-facing name). */
+  savedMemories?: SavedMemoryRef[];
   /** Smart auto-generated thread title when one was just created. */
   threadTitle?: string;
   /** Brief non-fatal notice (e.g. a pasted link that couldn't be indexed). */

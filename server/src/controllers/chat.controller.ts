@@ -296,7 +296,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
 
     const response: ChatResponse = {
       ...(thread ? { ...baseResponse, threadId: thread.id } : baseResponse),
-      ...(memoriesSaved ? { memoriesSaved } : {}),
+      ...(memoriesSaved ? { memoriesSaved, savedMemories: memoriesSaved } : {}),
       ...(autoIngestNotice ? { notice: autoIngestNotice } : {}),
     };
 
