@@ -10,7 +10,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Bot, Brain, User, X } from 'lucide-react';
+import { Bot, Brain, Square, User, Volume2, X } from 'lucide-react';
+import { isSpeechSupported, speakText, stopSpeaking } from '@/lib/speech';
 import { cn } from '@/lib/utils';
 import { buildDocumentCitationHref } from '../../../../shared/citation-link';
 import EmailDraftCard from './EmailDraftCard';
@@ -34,11 +35,27 @@ function TypingIndicator() {
 export function ChatBubble({ message }: ChatBubbleProps) {
   const isUser = message.role === 'user';
   const [dismissedMemoryIds, setDismissedMemoryIds] = useState<ReadonlySet<string>>(new Set());
+  const [speaking, setSpeaking] = useState(false);
+  const canListen = !isUser && !message.isLoading && isSpeechSupported();
+
+  const toggleListen = () => {
+    if (speaking) {
+      stopSpeaking();
+      setSpeaking(false);
+      return;
+    }
+    setSpeaking(
+      speakText(message.content, {
+        onEnd: () => setSpeaking(false),
+        onError: () => setSpeaking(false),
+      }),
+    );
+  };
 
   return (
     <div
       className={cn(
-        'flex w-full items-end gap-2 animate-fade-in',
+        'group flex w-full items-end gap-2 animate-fade-in',
         isUser ? 'justify-end' : 'justify-start',
       )}
     >
@@ -110,6 +127,25 @@ export function ChatBubble({ message }: ChatBubbleProps) {
                   </button>
                 </span>
               ))}
+            {/* Read-aloud (🔊) hover action — speaks this reply, click again stops */}
+            {canListen && (
+              <span className="mt-1.5 flex opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                <button
+                  type="button"
+                  onClick={toggleListen}
+                  aria-label={speaking ? 'Stop reading' : 'Read aloud'}
+                  aria-pressed={speaking}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-subtle hover:text-ink"
+                >
+                  {speaking ? (
+                    <Square className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  {speaking ? 'Stop' : 'Listen'}
+                </button>
+              </span>
+            )}
           </>
         )}
       </div>

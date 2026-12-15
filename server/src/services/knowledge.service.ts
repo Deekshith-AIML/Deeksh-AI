@@ -422,6 +422,44 @@ export async function resolveDocumentCueHits(
   });
 }
 
+/**
+ * Fetch a document's opening chunks by id (document order) — used to
+ * ground the CURRENT turn with a just-ingested URL's content.
+ */
+export async function getDocumentChunksById(
+  client: SupabaseClient,
+  userId: string,
+  docId: string,
+  limit = 6,
+): Promise<KnowledgeSearchHit[]> {
+  try {
+    const { data: docs } = await client
+      .from('knowledge_docs')
+      .select('*')
+      .eq('id', docId)
+      .eq('user_id', userId)
+      .limit(1);
+    const doc = (Array.isArray(docs) ? docs[0] : undefined) as KnowledgeDoc | undefined;
+    if (!doc) return [];
+    const { data: chunks } = await client
+      .from('knowledge_chunks')
+      .select('*')
+      .eq('doc_id', doc.id)
+      .eq('user_id', userId)
+      .order('chunk_index', { ascending: true })
+      .limit(limit);
+    if (!Array.isArray(chunks) || chunks.length === 0) return [];
+    return chunks.map((c) => ({
+      docId: doc.id,
+      title: doc.title,
+      snippet: truncateSnippet(String((c as { content?: unknown }).content ?? '')),
+      score: 0.9,
+    }));
+  } catch {
+    return [];
+  }
+}
+
 /** List the user's knowledge documents (newest first) with chunk counts. */
 export async function listDocuments(
   client: SupabaseClient,

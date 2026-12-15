@@ -306,6 +306,8 @@ export interface ChatResponse {
   memoriesSaved?: SavedMemoryRef[];
   /** Smart auto-generated thread title when one was just created. */
   threadTitle?: string;
+  /** Brief non-fatal notice (e.g. a pasted link that couldn't be indexed). */
+  notice?: string;
 }
 
 /**

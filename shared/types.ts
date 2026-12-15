@@ -311,6 +311,8 @@ export interface ChatResponse {
   threadId?: string;
   /** Smart auto-generated thread title when one was just created this turn. */
   threadTitle?: string;
+  /** Brief non-fatal notice (e.g. a pasted link that couldn't be indexed). */
+  notice?: string;
   /**
    * Auto-extracted long-term memories saved from this turn's user message
    * (created or contradiction-updated). Absent/empty when nothing durable

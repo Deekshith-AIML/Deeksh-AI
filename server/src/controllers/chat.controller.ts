@@ -39,6 +39,11 @@ import {
   autoExtractAndSave,
 } from '../services/auto-extraction.service.js';
 import {
+  findUrlsInMessage,
+  importFromUrl,
+  NotesImportError,
+} from '../services/notes-import.service.js';
+import {
   parseSlashCommand,
   executeSlashCommand,
   type SlashCommand,
@@ -91,6 +96,47 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     //     instantly without an LLM round-trip.
     const slash: SlashCommand | null = parseSlashCommand(userMessage);
 
+    // 5a-bis. Seamless URL auto-ingest: a URL pasted into a regular chat
+    //     message is indexed immediately (YouTube-aware, SSRF-guarded),
+    //     noted in the thread, and its chunks ground THIS reply. Failures
+    //     (blocked/unreachable) degrade to a brief `notice` — never crash.
+    let autoIngestedHits: knowledgeService.KnowledgeSearchHit[] | null = null;
+    let autoIngestNotice: string | undefined;
+    if (!slash) {
+      const pastedUrl = findUrlsInMessage(userMessage)[0];
+      if (pastedUrl) {
+        try {
+          const imported = await importFromUrl(db, userId, pastedUrl);
+          autoIngestedHits = await knowledgeService.getDocumentChunksById(
+            db,
+            userId,
+            imported.docId,
+            6,
+          );
+          if (thread) {
+            try {
+              await contextService.appendSystemNote(
+                db,
+                thread.id,
+                userId,
+                `🔗 Indexed “${imported.title}” — ${imported.chunksIndexed} chunk(s) indexed.`,
+              );
+            } catch {
+              // Best-effort thread note.
+            }
+          }
+        } catch (err) {
+          autoIngestNotice = `🔗 Couldn't index that link: ${
+            err instanceof NotesImportError ? err.message : 'unreachable.'
+          }`;
+          console.warn(
+            '[chat] URL auto-ingest skipped (non-fatal):',
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
+    }
+
     // 5b. Knowledge grounding (LLM turns only): search the user's saved
     //     notes/docs and inject strong hits as [N#] reference notes into
     //     the system context. Best-effort — never blocks or breaks chat.
@@ -142,6 +188,17 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
             if (!ACTION_VERB_RE.test(userMessage)) {
               disableTools = true;
             }
+          }
+        }
+
+        // Just-ingested chat URL wins: ground this very reply in its
+        // chunks (direct answer unless the user asked for an action).
+        if (autoIngestedHits && autoIngestedHits.length > 0) {
+          knowledgeContext = autoIngestedHits
+            .map((h, i) => `[N${i + 1}] ${h.title}: ${h.snippet}`)
+            .join('\n');
+          if (!ACTION_VERB_RE.test(userMessage)) {
+            disableTools = true;
           }
         }
       } catch (err) {
@@ -240,6 +297,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     const response: ChatResponse = {
       ...(thread ? { ...baseResponse, threadId: thread.id } : baseResponse),
       ...(memoriesSaved ? { memoriesSaved } : {}),
+      ...(autoIngestNotice ? { notice: autoIngestNotice } : {}),
     };
 
     // 6. Persist the assistant's reply (legacy store, best-effort).

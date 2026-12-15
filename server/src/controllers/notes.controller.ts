@@ -78,7 +78,28 @@ export async function ingestUrlHandler(req: Request, res: Response, next: NextFu
       return;
     }
     const result = await importFromUrl(db, userId, rawUrl);
-    res.status(201).json({ ok: true, ...result });
+
+    // Optional thread note (composer 🔗 button passes the active thread):
+    // follow-up turns in this conversation immediately know the link.
+    let threadNoted = false;
+    const urlThreadId = (req.body as { threadId?: unknown } | undefined)?.threadId;
+    if (typeof urlThreadId === 'string' && urlThreadId.trim()) {
+      try {
+        threadNoted = await appendSystemNote(
+          db,
+          urlThreadId.trim(),
+          userId,
+          `🔗 Indexed “${result.title}” — ${result.chunksIndexed} chunk(s) indexed.`,
+        );
+      } catch (err) {
+        console.warn(
+          '[notes] ingest thread note skipped (non-fatal):',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    res.status(201).json({ ok: true, ...result, ...(threadNoted ? { threadNoted: true } : {}) });
   } catch (err) {
     if (err instanceof NotesImportError) {
       sendImportError(res, err);

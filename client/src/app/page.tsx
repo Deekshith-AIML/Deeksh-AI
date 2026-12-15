@@ -37,6 +37,7 @@ import DailyBriefingBar from '@/components/DailyBriefingBar';
 import FocusTimerBanner from '@/components/FocusTimerBanner';
 import LogoMark from '@/components/LogoMark';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
+import VoiceReplyToggle from '@/components/VoiceReplyToggle';
 import WorkspaceTabs from '@/components/WorkspaceTabs';
 import SidebarThreadList from '@/components/SidebarThreadList';
 import ApiKeySettings from '@/components/ApiKeySettings';
@@ -223,6 +224,7 @@ function Dashboard() {
                 Export Digest
               </button>
             )}
+            {workspaceTab === 'chat' && <VoiceReplyToggle />}
             <ThemeSwitcher />
             <button
               type="button"

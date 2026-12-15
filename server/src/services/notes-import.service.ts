@@ -193,6 +193,195 @@ export interface UrlImportResult {
   title: string;
   url: string;
   chunksIndexed: number;
+  /** knowledge_docs id of the ingested document (for immediate grounding). */
+  docId: string;
+}
+
+/** Find http(s) URLs mentioned in a chat message (trailing punctuation trimmed). */
+export function findUrlsInMessage(message: string): string[] {
+  const found = message.match(/https?:\/\/[^\s<>"'`]+/gi) ?? [];
+  return found
+    .map((u) => u.replace(/[.,;:!?)\]]+$/g, ''))
+    .filter((u) => u.length > 8);
+}
+
+// ---------------------------------------------------------------------------
+// YouTube ingestion (oEmbed metadata + caption tracks)
+// ---------------------------------------------------------------------------
+
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']);
+
+/** Video id for youtube.com/watch|shorts|live|embed and youtu.be links. */
+export function extractYouTubeVideoId(url: URL): string | null {
+  const host = url.hostname.toLowerCase();
+  if (host === 'youtu.be') {
+    const id = url.pathname.split('/').filter(Boolean)[0];
+    return id && /^[\w-]{6,}$/.test(id) ? id : null;
+  }
+  if (!YOUTUBE_HOSTS.has(host)) return null;
+  if (url.pathname === '/watch') {
+    const v = url.searchParams.get('v');
+    return v && /^[\w-]{6,}$/.test(v) ? v : null;
+  }
+  const m = /^\/(?:shorts|live|embed)\/([\w-]{6,})/.exec(url.pathname);
+  return m?.[1] ?? null;
+}
+
+export function isYouTubeUrl(url: URL): boolean {
+  return extractYouTubeVideoId(url) !== null;
+}
+
+export interface CaptionTrackInfo {
+  baseUrl: string;
+  languageCode?: string;
+  kind?: string;
+}
+
+/** Parse captionTracks JSON out of a YouTube watch page HTML. */
+export function parseCaptionTracks(html: string): CaptionTrackInfo[] {
+  const m = /"captionTracks"\s*:\s*(\[[\s\S]*?\])/.exec(html);
+  if (!m?.[1]) return [];
+  try {
+    const parsed = JSON.parse(m[1]) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object')
+      .map((t) => ({
+        baseUrl: typeof t.baseUrl === 'string' ? t.baseUrl : '',
+        languageCode: typeof t.languageCode === 'string' ? t.languageCode : undefined,
+        kind: typeof t.kind === 'string' ? t.kind : undefined,
+      }))
+      .filter((t) => t.baseUrl.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+/** Reduce a timedtext XML payload to clean plain caption text. */
+export function timedTextToPlainText(xml: string): string {
+  return decodeHtmlEntities(xml.replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface FetchedText {
+  ok: boolean;
+  status: number;
+  text: string;
+}
+
+async function fetchTextWithTimeout(
+  url: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<FetchedText> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'text/html,application/json,text/xml;q=0.9,*/*;q=0.8',
+        'User-Agent': 'Mozilla/5.0 DEEKSH-AI knowledge importer',
+      },
+      signal: controller.signal,
+      redirect: 'follow',
+    });
+    const text = res.ok ? (await res.text()).slice(0, URL_MAX_BYTES) : '';
+    return { ok: res.ok, status: res.status, text };
+  } catch {
+    return { ok: false, status: 0, text: '' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function metaDescription(html: string): string {
+  const m =
+    /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i.exec(html) ??
+    /<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']*)["']/i.exec(html);
+  return m?.[1] ? decodeHtmlEntities(m[1]).trim() : '';
+}
+
+/** Index a YouTube link: oEmbed title/author + meta description + captions. */
+async function importYouTube(
+  client: SupabaseClient,
+  userId: string,
+  url: URL,
+  fetchFn: typeof fetch,
+): Promise<UrlImportResult> {
+  const videoId = extractYouTubeVideoId(url);
+  if (!videoId) throw new NotesImportError('That YouTube link has no video id.');
+
+  // Metadata via oEmbed (fixed youtube.com host — no SSRF surface).
+  let title = '';
+  let author = '';
+  const oembed = await fetchTextWithTimeout(
+    `https://www.youtube.com/oembed?url=${encodeURIComponent(url.toString())}&format=json`,
+    fetchFn,
+    URL_FETCH_TIMEOUT_MS,
+  );
+  if (oembed.ok) {
+    try {
+      const data = JSON.parse(oembed.text) as { title?: unknown; author_name?: unknown };
+      if (typeof data.title === 'string') title = data.title;
+      if (typeof data.author_name === 'string') author = data.author_name;
+    } catch {
+      // Fall through to watch-page metadata.
+    }
+  }
+
+  // Watch page: description + caption tracks.
+  const watch = await fetchTextWithTimeout(url.toString(), fetchFn, URL_FETCH_TIMEOUT_MS);
+  const html = watch.ok ? watch.text : '';
+  if (!html && !title) {
+    throw new NotesImportError('Could not read that YouTube link. It may be private or removed.', 502);
+  }
+  if (!title) title = extractHtmlTitle(html);
+  const description = metaDescription(html);
+
+  let captions = '';
+  if (html) {
+    const tracks = parseCaptionTracks(html);
+    const track =
+      tracks.find((t) => t.languageCode?.startsWith('en') && t.kind !== 'asr') ??
+      tracks.find((t) => t.languageCode?.startsWith('en')) ??
+      tracks[0];
+    if (track) {
+      try {
+        const trackUrl = new URL(track.baseUrl);
+        const hostOk =
+          trackUrl.protocol === 'https:' &&
+          (trackUrl.hostname.endsWith('youtube.com') || trackUrl.hostname.endsWith('googlevideo.com'));
+        if (hostOk) {
+          const cap = await fetchTextWithTimeout(track.baseUrl, fetchFn, URL_FETCH_TIMEOUT_MS);
+          if (cap.ok) captions = timedTextToPlainText(cap.text);
+        }
+      } catch {
+        captions = '';
+      }
+    }
+  }
+
+  const parts = [
+    `Source: ${url.toString()}`,
+    title ? `Title: ${title}` : '',
+    author ? `Author: ${author}` : '',
+    description ? `Description: ${description}` : '',
+    captions ? `Captions:\n${captions}` : '',
+  ].filter(Boolean);
+  const content = parts.join('\n\n');
+  if (!title && !captions && !description) {
+    throw new NotesImportError('Could not read that YouTube link. It may be private or removed.', 502);
+  }
+
+  const chunksIndexed = chunkContent(content).length;
+  const doc = await ingestDocument(client, userId, {
+    title: title || url.hostname,
+    content,
+    sourceType: 'note',
+  });
+  return { title: title || url.hostname, url: url.toString(), chunksIndexed, docId: doc.id };
 }
 
 const URL_FETCH_TIMEOUT_MS = 10_000;
@@ -211,6 +400,9 @@ export async function importFromUrl(
 ): Promise<UrlImportResult> {
   const url = parseIngestUrl(rawUrl);
   const fetchFn = options?.fetchFn ?? fetch;
+  if (isYouTubeUrl(url)) {
+    return importYouTube(client, userId, url, fetchFn);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), URL_FETCH_TIMEOUT_MS);
 
@@ -245,6 +437,6 @@ export async function importFromUrl(
 
   const content = `Source: ${url.toString()}\n\n${text}`;
   const chunksIndexed = chunkContent(content).length;
-  await ingestDocument(client, userId, { title, content, sourceType: 'note' });
-  return { title, url: url.toString(), chunksIndexed };
+  const doc = await ingestDocument(client, userId, { title, content, sourceType: 'note' });
+  return { title, url: url.toString(), chunksIndexed, docId: doc.id };
 }

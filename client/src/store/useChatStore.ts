@@ -27,6 +27,8 @@ import api from '@/lib/api';
 import { useTaskStore } from './useTaskStore';
 import { useReminderStore } from './useReminderStore';
 import { useDocumentStore } from './useDocumentStore';
+import { useWorkspaceStore } from './useWorkspaceStore';
+import { speakText, stopSpeaking } from '@/lib/speech';
 import type {
   ChatMessage,
   ChatResponse,
@@ -204,6 +206,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const trimmed = content.trim();
     // Guard against empty sends and double-submits while a reply is pending.
     if (!trimmed || get().isLoading) return;
+    // A new message stops any in-flight voice reply immediately.
+    stopSpeaking();
 
     const userMessage: ChatMessage = {
       id: localId('user'),
@@ -303,6 +307,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
         ),
         isLoading: false,
       }));
+
+      // Voice reply (🔊): speak the completed reply aloud when enabled,
+      // and surface any brief server notice (e.g. a link that couldn't
+      // be indexed) as a local banner message.
+      if (useWorkspaceStore.getState().voiceReplyEnabled) {
+        speakText(data.reply);
+      }
+      if (data.notice) {
+        get().addLocalAssistantMessage(data.notice);
+      }
 
       // 4. Client actions: PLAY_MEDIA loads the mini-player; OPEN_URL opens
       //    a new tab (best-effort — popup blockers may stop it, hence the
