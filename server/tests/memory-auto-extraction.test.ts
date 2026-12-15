@@ -459,14 +459,17 @@ describe('auto-extraction over HTTP chat', () => {
     expect(fakeDb.memories).toHaveLength(1);
   });
 
-  it('service-level: opt-out via include_memory_in_chat=false saves nothing', async () => {
+  it('service-level: include_memory_in_chat=false does NOT block extraction saves (retrieval-only toggle)', async () => {
     const client = fakeCreateUserScopedClient(TOKEN);
     await updateMemorySettings(client, USER, { include_memory_in_chat: false });
     openaiCreate.mockReset().mockResolvedValue(assistantReply(FACTS_JSON));
 
     const saved = await autoExtractAndSave(client, USER, MESSAGE, {});
-    expect(saved).toEqual([]);
-    expect(fakeDb.memories).toHaveLength(0);
+    // Regression: this opt-out previously early-returned [] here, leaving
+    // the real user's badge at 0 despite acknowledged dates in chat.
+    expect(saved.length).toBeGreaterThanOrEqual(1);
+    expect(fakeDb.memories.length).toBeGreaterThanOrEqual(1);
+    expect(fakeDb.memories.every((m) => m.status === 'active')).toBe(true);
   });
 });
 

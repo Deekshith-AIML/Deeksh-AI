@@ -25,7 +25,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createCompletionWithFallback } from './ai.service.js';
 import {
   createMemory,
-  getMemorySettings,
   retrieveMemories,
 } from './memory.service.js';
 import { embed, embeddingColumnsFor, getActiveSpace, assertStorableInIndex } from './embedding.service.js';
@@ -455,15 +454,12 @@ export async function autoExtractAndSave(
     );
   };
   try {
-    // Respect the user's memory-in-chat opt-out (same switch that gates
-    // retrieval injection). Default (ON) proceeds.
-    const settings = (await getMemorySettings(client, userId)) as
-      | { include_memory_in_chat?: boolean }
-      | null;
-    if (settings && settings.include_memory_in_chat === false) {
-      trace(0, 0);
-      return [];
-    }
+    // NOTE: `include_memory_in_chat` deliberately does NOT gate saving.
+    // That toggle controls retrieval *injection* into chat context
+    // (loadChatMemoryContext enforces it); using it to block extraction
+    // silently dropped every fact for users who had it off — their
+    // Memory badge stayed 0 while replies acknowledged the dates.
+    // Saving is governed by the heuristic gate + contradiction pipeline.
 
     // Race the LLM call against a hard timeout (chat must never stall on
     // extraction — worst case we fall through to the heuristic net).
