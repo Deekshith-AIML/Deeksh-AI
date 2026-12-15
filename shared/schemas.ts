@@ -224,8 +224,13 @@ export const chatRequestSchema = z.object({
  * - Unknown keys (e.g. a `user_id` injected by the model) are stripped by
  *   Zod's default non-strict behavior and never reach the service layer —
  *   ownership always comes from the authenticated request context.
- * - `due_date` accepts any string that JavaScript can parse as a date;
- *   the caller converts it to a canonical ISO-8601 string afterwards.
+ * - `due_date` accepts the user's relative phrase verbatim ("tomorrow
+ *   6 PM", "next Friday at 5 PM", "in 2 hours") or an ISO-8601 string;
+ *   the SERVER resolves it authoritatively (date.service) and rejects
+ *   unparseable values before anything is persisted. A `Date.parse`
+ *   refine here previously rejected every relative phrase up-front,
+ *   forcing the model to compute absolute timestamps itself — the
+ *   training-cutoff-year failures this resolver exists to prevent.
  * - `reminder_at` is optional and only set when the user explicitly asks
  *   to be reminded — a due date is NOT a reminder. The backend resolves
  *   it authoritatively (date.service.resolveReminderTime) and rejects
@@ -242,9 +247,9 @@ export const createTaskToolArgsSchema = z.object({
   priority: taskPrioritySchema.default('medium'),
   due_date: z
     .string()
+    .trim()
     .min(1)
     .max(64)
-    .refine((value) => !Number.isNaN(Date.parse(value)), 'due_date is not a valid date')
     .optional(),
   reminder_at: z
     .string()

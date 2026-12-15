@@ -283,12 +283,12 @@ const createTaskTool: ChatCompletionTool = {
         due_date: {
           type: 'string',
           description:
-            'Optional ISO-8601 due date (e.g. "2026-10-23T09:00:00Z"). Omit if the user did not mention a deadline.',
+            'Optional due date. Pass the user\'s EXACT phrase verbatim (e.g. "tomorrow 6 PM", "next Friday at 5 PM", "in 2 hours", "today at 8pm") or an ISO-8601 timestamp (e.g. "2026-10-23T09:00:00Z"). The SERVER resolves phrases against the live current date/time in Asia/Kolkata — never compute a year yourself. Omit if the user did not mention a deadline.',
         },
         reminder_at: {
           type: 'string',
           description:
-            'Optional reminder delivery time. Set ONLY when the user explicitly asks to be reminded/notified. Pass the user\'s exact phrase (e.g. "tomorrow at 9 AM", "in 2 hours", "day after tomorrow") or an ISO-8601 timestamp with offset (e.g. "2026-10-24T18:00:00+05:30"). The SERVER resolves phrases authoritatively in Asia/Kolkata (date-only defaults to 09:00). Omit when no reminder was requested — never invent one, and never reuse due_date as a reminder.',
+            'Optional reminder delivery time. Set ONLY when the user explicitly asks to be reminded/notified. Pass the user\'s exact phrase (e.g. "tomorrow at 9 AM", "in 2 hours", "day after tomorrow") or an ISO-8601 timestamp with offset (e.g. "2026-10-24T18:00:00+05:30"). For "remind me 1 hour before", pass reminder_at VERBATIM as "1 hour before" — the SERVER subtracts it from due_date. The server resolves phrases authoritatively in Asia/Kolkata (date-only defaults to 09:00). Omit when no reminder was requested — never invent one, and never reuse due_date as a reminder.',
         },
         recurrence: {
           type: 'string',
@@ -356,7 +356,7 @@ const updateTaskTool: ChatCompletionTool = {
         due_date: {
           type: 'string',
           description:
-            'Optional ISO-8601 due date (e.g. "2026-10-23T09:00:00Z"). Omit if the user did not mention a deadline.',
+            'Optional due date. Pass the user\'s EXACT phrase verbatim (e.g. "tomorrow 6 PM", "next Friday at 5 PM", "in 2 hours") or an ISO-8601 timestamp (e.g. "2026-10-23T09:00:00Z"). The SERVER resolves phrases against the live current date/time — never compute a year yourself. Omit if the user did not mention a deadline.',
         },
       },
       required: ['title'],
@@ -387,6 +387,18 @@ async function executeUpdateTask(
       success: false,
       error: 'Invalid JSON arguments provided to update_task.',
     });
+  }
+
+  // 1b. Relative due-date phrases ("tomorrow 6 PM") are resolved to ISO
+  //     BEFORE the shared REST schema sees them (that schema requires
+  //     offset-datetime for API clients; the chat tool accepts phrases).
+  //     Unparseable phrases stay untouched and fail schema validation.
+  if (json !== null && typeof json === 'object' && !Array.isArray(json)) {
+    const rec = json as Record<string, unknown>;
+    if (typeof rec.due_date === 'string') {
+      const resolvedDue = dateService.resolveDueDateTime(rec.due_date);
+      if (resolvedDue.ok) rec.due_date = resolvedDue.date.toISOString();
+    }
   }
 
   // 2. Validate with Zod. Unknown keys (including any `user_id` the model
@@ -439,12 +451,27 @@ async function executeUpdateTask(
     resolvedTaskId = tasks[0]!.id;
   }
 
-  // 5. Build the patch object, skipping undefined values.
+  // 5. Build the patch object, skipping undefined values. Due dates go
+  //    through the same deterministic resolver as create_task (relative
+  //    phrases + stale-year repair) instead of being stored raw.
   const patch: Record<string, unknown> = {};
   if (title !== undefined) patch.title = title;
   if (priority !== undefined) patch.priority = priority;
   if (status !== undefined) patch.status = status;
-  if (due_date !== undefined) patch.due_date = due_date;
+  if (due_date !== undefined) {
+    if (due_date === null) {
+      patch.due_date = null;
+    } else {
+      const resolvedDue = dateService.resolveDueDateTime(String(due_date));
+      if (!resolvedDue.ok) {
+        return JSON.stringify({
+          success: false,
+          error: `Invalid due_date: ${resolvedDue.message} Please provide a valid future date for the task.`,
+        });
+      }
+      patch.due_date = resolvedDue.date.toISOString();
+    }
+  }
 
   if (Object.keys(patch).length === 0) {
     return JSON.stringify({
@@ -660,6 +687,7 @@ async function executeCreateTask(
   client: SupabaseClient,
   userId: string,
   rawArgs: string,
+  userMessage?: string | null,
 ): Promise<string> {
   // 1. Parse JSON safely.
   let json: unknown;
@@ -685,47 +713,47 @@ async function executeCreateTask(
   const { title, priority } = parsed.data;
 
   // 3. Resolve the due date deterministically (backend source of truth).
-  // Relative-day phrases ("tomorrow", "day after tomorrow", "next Monday",
-  // "next week") are resolved from the configured clock — never from the
-  // model's internal calendar. This prevents stale-year hallucinations
-  // (e.g. May 2025 when the real date is October/November 2026).
+  // The unified resolver handles every relative phrase the user/model can
+  // produce — "tomorrow 6 PM" (no "at"), "next Friday at 5 PM", "in 2 hours",
+  // "today at 8pm", bare weekdays, durations — against the live clock in
+  // Asia/Kolkata, and repairs past-year (training-cutoff) timestamps to
+  // their next occurrence instead of failing validation. The model passes
+  // the phrase verbatim; it never computes a calendar itself.
   let dueDate: string | null = null;
   if (parsed.data.due_date) {
-    const input = parsed.data.due_date.trim();
-    const lower = input.toLowerCase();
-
-    let resolved: Date | null = null;
-
-    if (lower === 'today') {
-      resolved = new Date();
-    } else if (lower === 'tomorrow') {
-      resolved = dateService.tomorrow();
-    } else if (lower === 'day after tomorrow') {
-      resolved = dateService.dayAfterTomorrow();
-    } else if (lower === 'next monday') {
-      resolved = dateService.nextMonday();
-    } else if (lower === 'next week') {
-      resolved = dateService.nextWeek();
-    } else {
-      // Explicit date/time string — parse and validate.
-      resolved = new Date(input);
-    }
-
-    if (resolved && !isNaN(resolved.getTime())) {
-      // Reject stale-year dates (e.g. May 2025 from training cutoff).
-      if (dateService.isStaleDate(resolved.toISOString())) {
-        return JSON.stringify({
-          success: false,
-          error:
-            'The date appears invalid or stale. Please provide an explicit future date.',
-        });
-      }
-      dueDate = resolved.toISOString();
-    } else {
+    const resolvedDue = dateService.resolveDueDateTime(parsed.data.due_date);
+    if (!resolvedDue.ok) {
       return JSON.stringify({
         success: false,
-        error: 'Invalid due_date format. Use an ISO-8601 date/time (e.g. "2026-10-24T09:00:00+05:30").',
+        error: `Invalid due_date: ${resolvedDue.message} Please provide a valid future date for the task (e.g. "tomorrow 6 PM", "next Friday at 5 PM", or "2026-10-24T18:00:00+05:30").`,
       });
+    }
+    dueDate = resolvedDue.date.toISOString();
+
+    // Stale-year rescue: the model stamped a past (training-cutoff) year
+    // despite the live anchor. Its computed absolute date is unreliable —
+    // re-read the due phrase from the USER's own message instead (the
+    // phrase they actually said, resolved against the live clock). A
+    // verbatim phrase needs no rescue and is never overridden. A model
+    // due date that lands in the PAST is likewise rescued when the user
+    // phrase resolves to a future instant.
+    const yearMatch = /\b(20\d{2})\b/.exec(parsed.data.due_date);
+    const modelYearStale =
+      yearMatch !== null && Number(yearMatch[1]) < dateService.getCurrentIstYear();
+    const modelDuePast =
+      resolvedDue.date.getTime() <= new Date(dateService.getNowUtcString()).getTime();
+    if ((modelYearStale || modelDuePast) && userMessage) {
+      const phrase = dateService.extractRelativeDatePhrase(userMessage);
+      if (phrase) {
+        const rescued = dateService.resolveDueDateTime(phrase);
+        if (
+          rescued.ok &&
+          (modelYearStale ||
+            rescued.date.getTime() > new Date(dateService.getNowUtcString()).getTime())
+        ) {
+          dueDate = rescued.date.toISOString();
+        }
+      }
     }
   }
 
@@ -736,9 +764,36 @@ async function executeCreateTask(
   let reminderAtIso: string | null = null;
   let recurrenceNote: string | null = null;
 
-  if (parsed.data.reminder_at) {
+  // Deterministic user-offset precedence: when the USER said "remind me
+  // 1 hour before" and a due date exists, the intended reminder is
+  // unambiguously due − offset. That wins over whatever absolute time the
+  // model computed (local models stamp cutoff years on it, which then
+  // reject as "in the past" and sink the whole task). The model's own
+  // verbatim "1 hour before" resolves to the identical instant.
+  const userOffsetMs =
+    dueDate && userMessage ? dateService.extractBeforeOffsetMs(userMessage) : null;
+
+  if (userOffsetMs !== null && dueDate) {
+    const candidate = new Date(new Date(dueDate).getTime() - userOffsetMs);
+    if (candidate.getTime() <= new Date(dateService.getNowUtcString()).getTime()) {
+      return JSON.stringify({
+        success: false,
+        error: `That reminder time (${candidate.toISOString()}) is in the past. Please provide a valid future reminder time.`,
+      });
+    }
+    reminderAtIso = candidate.toISOString();
+    if (parsed.data.recurrence === 'weekly') {
+      recurrenceNote =
+        'Recurring reminders are not supported yet: only the NEXT occurrence was scheduled. Tell the user this reminder is currently one-time.';
+    }
+  } else if (parsed.data.reminder_at) {
+    // `dueDate` anchors offset phrases: "1 hour before" → due − 1h. The
+    // model passes the phrase verbatim and never computes timestamps.
+    // A model reminder that resolves to the past is rescued by the user
+    // offset above when present; otherwise it fails honestly (below).
     const resolvedReminder = dateService.resolveFutureReminderTime(
       parsed.data.reminder_at,
+      dueDate ? new Date(dueDate) : undefined,
     );
     if (!resolvedReminder.ok) {
       return JSON.stringify({ success: false, error: resolvedReminder.message });
@@ -1120,10 +1175,10 @@ async function dispatchToolCall(
   userId: string,
   name: string | undefined,
   rawArgs: string,
-  opts?: { sourceMessageId?: string | null },
+  opts?: { sourceMessageId?: string | null; userMessage?: string | null },
 ): Promise<ToolDispatchOutcome> {
   if (name === 'create_task') {
-    return { content: await executeCreateTask(client, userId, rawArgs) };
+    return { content: await executeCreateTask(client, userId, rawArgs, opts?.userMessage ?? null) };
   }
   if (name === 'update_task') {
     return { content: await executeUpdateTask(client, userId, rawArgs) };
@@ -2034,6 +2089,28 @@ const FEW_SHOT_DEMO: ChatCompletionMessageParam[] = [
       '{"success":true,"task":{"id":"44444444-4444-4444-8444-444444444444","title":"Verify live Resend alert","status":"todo","priority":"medium"},"reminder":{"id":"55555555-5555-4555-8555-555555555555","status":"scheduled"}}',
   } as ChatCompletionMessageParam,
   { role: 'assistant', content: 'Done — I created the task "Verify live Resend alert" and set a reminder for in 1 minute.' },
+  { role: 'user', content: 'Add a high-priority task <task_title> by tomorrow 6 PM and remind me 1 hour before' },
+  {
+    role: 'assistant',
+    content: null,
+    tool_calls: [
+      {
+        id: 'call_demo6',
+        type: 'function',
+        function: {
+          name: 'create_task',
+          arguments: '{"title":"<task_title>","due_date":"tomorrow 6 PM","reminder_at":"1 hour before","priority":"high"}',
+        },
+      },
+    ],
+  } as ChatCompletionMessageParam,
+  {
+    role: 'tool',
+    tool_call_id: 'call_demo6',
+    content:
+      '{"success":true,"task":{"id":"66666666-6666-4666-8666-666666666666","title":"<task_title>","status":"todo","priority":"high","due_date":"<resolved_due_iso>"},"reminder":{"id":"77777777-7777-4777-8777-777777777777","reminder_at":"<resolved_reminder_iso>","status":"pending"}}',
+  } as ChatCompletionMessageParam,
+  { role: 'assistant', content: 'Done — I created "<task_title>" (high priority), due tomorrow at 6 PM, with a reminder 1 hour before at 5 PM.' },
   { role: 'user', content: 'What is the latest news about TypeScript?' },
   {
     role: 'assistant',
@@ -2174,6 +2251,7 @@ export async function chat(
   // request time so relative-date requests do not fall back to the model's
   // stale training cutoff (the root cause of the May-2025 output).
   const timeString = dateService.getLocalNowString('Asia/Kolkata');
+  const timeIsoString = dateService.getNowUtcString();
 
   // 1b. Long-term memory (Milestone 4). Best-effort and non-fatal: any
   //     failure yields null and chat proceeds unchanged. The payload is
@@ -2264,6 +2342,7 @@ export async function chat(
       role: 'system',
       content: buildSystemPrompt(userId, {
         now: timeString,
+        nowIso: timeIsoString,
         timezone: 'Asia/Kolkata',
         rollingSummary: options?.rollingSummary ?? null,
         knowledgeContext: options?.knowledgeContext ?? null,
@@ -2334,7 +2413,7 @@ export async function chat(
         userId,
         toolCall.function?.name,
         serializeToolArguments(toolCall.function?.arguments),
-        { sourceMessageId },
+        { sourceMessageId, userMessage: message },
       );
       if (outcome.clientAction) {
         clientActions.push(outcome.clientAction);

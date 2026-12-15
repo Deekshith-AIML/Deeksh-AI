@@ -37,6 +37,7 @@ export function resetClock(): void {
 export function getLocalNowString(timezone = DEFAULT_TIMEZONE): string {
   return activeClock.now().toLocaleString('en-US', {
     timeZone: timezone,
+    weekday: 'long',
     year: 'numeric',
     month: 'long',
     day: 'numeric',
@@ -45,6 +46,26 @@ export function getLocalNowString(timezone = DEFAULT_TIMEZONE): string {
     second: '2-digit',
     timeZoneName: 'short',
   });
+}
+
+/**
+ * Live anchor line injected into the system prompt on EVERY chat turn:
+ * `Current date/time: <ISO-8601 UTC> (<Weekday, Month D, YYYY at hh:mm TZ>)`.
+ * The LLM resolves relative phrases ("tomorrow 6 PM") against this — never
+ * against its training-cutoff calendar (the source of past-year dates).
+ */
+export function getCurrentDateTimeAnchor(timezone = DEFAULT_TIMEZONE): string {
+  const now = activeClock.now();
+  return `Current date/time: ${now.toISOString()} (${now.toLocaleString('en-US', {
+    timeZone: timezone,
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  })})`;
 }
 
 /** Current authoritative UTC timestamp. */
@@ -174,6 +195,33 @@ function addIstDays(
   };
 }
 
+/** Full IST wall-clock parts of an instant (for stale-year reinterpretation). */
+function istDateTimeParts(d: Date): {
+  year: number; month: number; day: number; hours: number; minutes: number; seconds: number;
+} {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: DEFAULT_TIMEZONE,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d);
+  const num = (type: string) =>
+    Number(parts.find((p) => p.type === type)?.value ?? 'NaN');
+  return {
+    year: num('year'), month: num('month'), day: num('day'),
+    hours: num('hour'), minutes: num('minute'), seconds: num('second'),
+  };
+}
+
+/** Rebuild an instant in year `y` keeping IST month/day/time-of-day. */
+function withIstYear(
+  p: ReturnType<typeof istDateTimeParts>,
+  y: number,
+): Date {
+  const base = istInstant(y, p.month, p.day, p.hours, p.minutes);
+  return new Date(base.getTime() + (Number.isFinite(p.seconds) ? p.seconds * 1000 : 0));
+}
+
 /** Weekday (0=Sun..6=Sat) of an IST calendar date. */
 function istWeekday(p: { year: number; month: number; day: number }): number {
   return new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
@@ -190,16 +238,112 @@ const WEEKDAYS: Record<string, number> = {
 };
 
 const NUMBER_WORDS: Record<string, number> = {
+  a: 1, an: 1,
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
   seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
+
+/** Amount words accepted in duration phrases ("in two hours", "a day"). */
+const AMOUNT_RE = String.raw`\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a|an`;
+const UNIT_RE = String.raw`minutes?|mins?|hours?|hrs?|seconds?|secs?|days?`;
+
+/** Milliseconds for an amount+unit pair, or null when unparseable/non-positive. */
+export function durationPhraseToMs(amountRaw: string, unitRaw: string): number | null {
+  const word = amountRaw.toLowerCase();
+  const amount = /^\d+$/.test(word) ? Number(word) : NUMBER_WORDS[word];
+  if (amount === undefined || amount <= 0) return null;
+  const unit = unitRaw.toLowerCase();
+  const per =
+    unit.startsWith('hour') || unit.startsWith('hr')
+      ? 60 * 60_000
+      : unit.startsWith('day')
+        ? 24 * 60 * 60_000
+        : unit.startsWith('sec')
+          ? 1_000
+          : 60_000;
+  return amount * per;
+}
+
+/** Current calendar year in Asia/Kolkata (stale-year detection). */
+export function getCurrentIstYear(): number {
+  return istParts(activeClock.now()).year;
+}
+
+/**
+ * Extract the first relative-date phrase from free user text — used to
+ * rescue a task whose model-supplied due_date carried a stale
+ * (training-cutoff) year: the USER's own words ("by tomorrow 6 PM") are
+ * deterministic, the model's computed absolute date is not.
+ *
+ * Matches (in priority order): relative days, weekdays, month-name
+ * dates, and explicit durations ("in 2 hours" / "5 minutes from now").
+ * Bare durations inside offset phrases ("1 hour before") deliberately do
+ * NOT match — that is a reminder offset, not a due date. Returns the
+ * verbatim phrase (suitable for resolveDueDateTime) or null.
+ */
+export function extractRelativeDatePhrase(text: string): string | null {
+  const TIME = String.raw`(?:\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)?|\s+(?:at\s+)?(?:morning|evening|noon|afternoon|night|midnight))?`;
+  const MONTH =
+    String.raw`(?:january|february|march|april|may|june|july|august|september|october|november|december)`;
+  const patterns: RegExp[] = [
+    new RegExp(
+      String.raw`\b((?:day after tomorrow|tomorrow|today|next week)${TIME})\b`,
+      'i',
+    ),
+    new RegExp(
+      String.raw`\b((?:(?:next\s+)?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|thurs|fri|sat))${TIME})\b`,
+      'i',
+    ),
+    new RegExp(
+      String.raw`\b(${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*,?\s*\d{4})?(?:\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?|\d{1,2}(?:st|nd|rd|th)?\s+${MONTH}(?:\s*,?\s*\d{4})?(?:\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)?)?)\b`,
+      'i',
+    ),
+    new RegExp(
+      String.raw`\b((?:in|after)\s+(?:${AMOUNT_RE})\s+(?:${UNIT_RE})(?:\s+from\s+now)?|(?:${AMOUNT_RE})\s+(?:${UNIT_RE})\s+from\s+now)\b`,
+      'i',
+    ),
+  ];
+  // Prefer an explicitly cued phrase ("by tomorrow 6 PM") over any other
+  // date-shaped words in the sentence.
+  for (const re of patterns) {
+    const cued = new RegExp(String.raw`\bby\s+${re.source}`, 'i').exec(text);
+    if (cued) return cued[1]!;
+  }
+  for (const re of patterns) {
+    const m = re.exec(text);
+    if (m) return m[1]!;
+  }
+  return null;
+}
+
+/**
+ * Extract an offset-before duration from free text ("…remind me 1 hour
+ * before…") as milliseconds, or null when no such phrase is present.
+ * Used as the deterministic fallback when the model omits `reminder_at`.
+ */
+export function extractBeforeOffsetMs(text: string): number | null {
+  const m = new RegExp(String.raw`\b(${AMOUNT_RE})\s+(${UNIT_RE})\s+before\b`, 'i').exec(text);
+  if (!m) return null;
+  return durationPhraseToMs(m[1]!, m[2]!);
+}
 
 /**
  * Parse a bare clock-time token ("9", "09:30", "18:00", "6pm", "9:30 am").
  * Without a meridiem the value is read as 24-hour time (deterministic —
  * no guessing between 9 AM and 9 PM).
  */
+const WORD_CLOCK: Record<string, { hours: number; minutes: number }> = {
+  morning: { hours: 9, minutes: 0 },
+  noon: { hours: 12, minutes: 0 },
+  afternoon: { hours: 15, minutes: 0 },
+  evening: { hours: 18, minutes: 0 },
+  night: { hours: 21, minutes: 0 },
+  midnight: { hours: 0, minutes: 0 },
+};
+
 function parseClockTime(token: string): { hours: number; minutes: number } | null {
+  const word = WORD_CLOCK[token.trim().toLowerCase()];
+  if (word) return { ...word };
   const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(token.trim());
   if (!m) return null;
   let hours = Number(m[1]);
@@ -231,10 +375,14 @@ function formatIst(d: Date): string {
  * Accepted inputs (Asia/Kolkata unless an explicit offset is given):
  *   - Durations:            "in 2 hours", "after 30 minutes", "in two hours",
  *                           "5 minutes from now", "in 45 seconds"
- *   - Relative days:        "tomorrow", "tomorrow at 9 AM",
- *                           "today at 18:00", "day after tomorrow at 7pm",
+ *   - Offset-before:        "1 hour before", "remind me 30 minutes before
+ *                           the due date" (needs `baseDate` = due date),
+ *                           "2 hours before tomorrow 6 PM"
+ *   - Relative days:        "tomorrow", "tomorrow at 9 AM", "tomorrow 6 PM"
+ *                           (the "at" is optional), "today at 18:00",
+ *                           "day after tomorrow at 7pm",
  *                           "next monday at 8 am", "friday at 18:30",
- *                           "next week at 10"
+ *                           "next week at 10", "next Friday 5 PM"
  *   - Date only:            "2026-10-24"        → 09:00 IST (default policy)
  *   - Naive date-time:      "2026-10-24T18:00"  → interpreted as IST
  *   - Explicit offset/Z:    "2026-10-24T18:00:00+05:30" / "...Z" → preserved
@@ -245,8 +393,11 @@ function formatIst(d: Date): string {
  *   - recurrence phrases        → { reason: 'unsupported' } (must be
  *     expressed through the explicit `recurrence` field, not free text)
  */
-export function resolveReminderTime(input: string): ReminderResolution {
-  const raw = input.trim();
+function resolveReminderTimeRaw(
+  input: string,
+  baseDate?: Date,
+): ReminderResolution {
+  const raw = input.trim().replace(/\.$/, '');
   if (!raw) {
     return reminderFail('invalid', 'The reminder time is empty.');
   }
@@ -262,38 +413,64 @@ export function resolveReminderTime(input: string): ReminderResolution {
 
   const now = activeClock.now();
 
+  // 0) Offset-before: "1 hour before" / "remind me 30 minutes before the
+  //    due date" / "2 hours before tomorrow 6 PM". The base is the task due
+  //    date (supplied by the tool executor) unless the phrase names its own
+  //    base after "before". Without any base the phrase is meaningless, so
+  //    reject it honestly instead of inventing a time.
+  const beforeRe = new RegExp(
+    String.raw`^(?:remind\s+me\s+)?(${AMOUNT_RE})\s+(${UNIT_RE})\s+before(?:\s+(.+))?$`,
+    'i',
+  );
+  const before = beforeRe.exec(raw);
+  if (before) {
+    const ms = durationPhraseToMs(before[1]!, before[2]!);
+    if (ms === null) {
+      return reminderFail('invalid', `Could not understand the duration "${raw}".`);
+    }
+    const rest = before[3]?.trim();
+    let base: Date | null = null;
+    if (!rest || /^(the\s+)?(due|deadline|task|it)\b/i.test(rest)) {
+      base = baseDate ?? null;
+    } else {
+      const sub = resolveReminderTime(rest);
+      if (!sub.ok) return sub;
+      base = sub.date;
+    }
+    if (!base) {
+      return reminderFail(
+        'invalid',
+        `"${raw}" is relative to a due date, but no due date was provided. Pass the due date so the reminder can be scheduled before it.`,
+      );
+    }
+    return { ok: true, date: new Date(base.getTime() - ms) };
+  }
+
   // 1) Durations: "in 2 hours" / "after 30 minutes" / "5 minutes from now".
   //
   // All three phrasings must resolve — local models paraphrase
   // "in 1 minute" into "1 minute from now" before calling the tool; an
   // unhandled phrasing rejects an otherwise-valid reminder with
   // "Could not understand the reminder time ...".
-  const dur =
-    /^(?:in\s+|after\s+)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(minutes?|mins?|hours?|hrs?|seconds?|secs?)(?:\s+from\s+now)?$/i.exec(
-      raw,
-    ) ?? null;
+  const durRe = new RegExp(
+    String.raw`^(?:in\s+|after\s+)?(${AMOUNT_RE})\s+(${UNIT_RE})(?:\s+from\s+now)?$`,
+    'i',
+  );
+  const dur = durRe.exec(raw) ?? null;
   if (dur) {
-    const amountWord = dur[1]!.toLowerCase();
-    const amount = /^\d+$/.test(amountWord)
-      ? Number(amountWord)
-      : NUMBER_WORDS[amountWord];
-    if (amount === undefined || amount <= 0) {
+    const ms = durationPhraseToMs(dur[1]!, dur[2]!);
+    if (ms === null) {
       return reminderFail('invalid', `Could not understand the duration "${raw}".`);
     }
-    const unit = dur[2]!.toLowerCase();
-    const ms =
-      amount *
-      (unit.startsWith('hour') || unit.startsWith('hr')
-        ? 60 * 60_000
-        : unit.startsWith('sec')
-          ? 1_000
-          : 60_000);
     return { ok: true, date: new Date(now.getTime() + ms) };
   }
 
-  // 2) Relative-day phrases with an optional "at <time>" part.
+  // 2) Relative-day phrases with an optional time part. The "at" is
+  //    optional — users (and models) say "tomorrow 6 PM" as often as
+  //    "tomorrow at 6 PM"; both must resolve, never fall through to
+  //    `new Date(...)` and fail as unparseable.
   const rel =
-    /^(today|tomorrow|day after tomorrow|next week)(?:\s+at\s+(.+))?$/i.exec(raw);
+    /^(today|tomorrow|day after tomorrow|next week)(?:\s+(?:at\s+)?(.+))?$/i.exec(raw);
   if (rel) {
     const dayWord = rel[1]!.toLowerCase();
     const p = istParts(now);
@@ -318,9 +495,10 @@ export function resolveReminderTime(input: string): ReminderResolution {
     return { ok: true, date: istInstant(target.year, target.month, target.day, hours, minutes) };
   }
 
-  // 3) Weekday phrases: "next monday at 8 am", "friday at 18:30".
+  // 3) Weekday phrases: "next monday at 8 am", "friday at 18:30",
+  //    "next Friday 5 PM" (the "at" is optional, as above).
   const wd =
-    /^(?:next\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|thurs|fri|sat)(?:\s+at\s+(.+))?$/i.exec(
+    /^(?:next\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tue|wed|thu|thurs|fri|sat)(?:\s+(?:at\s+)?(.+))?$/i.exec(
       raw,
     );
   if (wd) {
@@ -396,13 +574,60 @@ export function resolveReminderTime(input: string): ReminderResolution {
 }
 
 /**
+ * Public reminder-time resolution with stale-year repair: an explicit
+ * timestamp in a PAST year whose same month/day/time in the CURRENT year
+ * is still in the future is a training-cutoff hallucination (the model
+ * meant a near-term date but stamped a cutoff year) — adopt the
+ * current-year occurrence. When the current-year occurrence is also past,
+ * the original date stands and the future-gate rejects it honestly.
+ */
+export function resolveReminderTime(
+  input: string,
+  baseDate?: Date,
+): ReminderResolution {
+  const resolved = resolveReminderTimeRaw(input, baseDate);
+  if (!resolved.ok) return resolved;
+  const now = activeClock.now();
+  const parts = istDateTimeParts(resolved.date);
+  const currentYear = istParts(now).year;
+  if (parts.year >= currentYear) return resolved;
+  const candidate = withIstYear(parts, currentYear);
+  if (candidate.getTime() > now.getTime()) return { ok: true, date: candidate };
+  return resolved;
+}
+
+/**
+ * Task due-date resolution (chat tool path). Same phrases as reminders,
+ * plus full stale-year repair: a due date stamped in a past year is
+ * re-anchored to its NEXT occurrence (this year when still future, else
+ * next year) so "tomorrow 6 PM" emitted as a cutoff-year timestamp still
+ * lands tomorrow instead of failing validation. Relative phrases never
+ * reach the year repair — they resolve directly against the live clock.
+ */
+export function resolveDueDateTime(input: string): ReminderResolution {
+  const resolved = resolveReminderTime(input);
+  if (!resolved.ok) return resolved;
+  const now = activeClock.now();
+  const parts = istDateTimeParts(resolved.date);
+  const currentYear = istParts(now).year;
+  if (parts.year >= currentYear) return resolved;
+  let candidate = withIstYear(parts, currentYear);
+  if (candidate.getTime() <= now.getTime()) {
+    candidate = withIstYear(parts, currentYear + 1);
+  }
+  return { ok: true, date: candidate };
+}
+
+/**
  * Final gate shared by API and AI-tool paths: resolution must succeed
  * AND land in the future. Returns the canonical UTC ISO string on success.
+ * `baseDate` (the task due date) anchors "1 hour before" phrases.
  */
 export function resolveFutureReminderTime(
   input: string,
+  baseDate?: Date,
 ): { ok: true; iso: string } | { ok: false; reason: 'invalid' | 'past' | 'unsupported'; message: string } {
-  const resolved = resolveReminderTime(input);
+  const resolved = resolveReminderTime(input, baseDate);
   if (!resolved.ok) return resolved;
   if (resolved.date.getTime() <= activeClock.now().getTime()) {
     return {

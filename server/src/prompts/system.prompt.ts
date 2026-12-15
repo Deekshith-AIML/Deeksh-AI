@@ -12,10 +12,10 @@
  */
 export function buildSystemPrompt(
   userId: string,
-  context?: { now: string; timezone: string; rollingSummary?: string | null; knowledgeContext?: string | null; webContext?: string | null },
+  context?: { now: string; nowIso?: string; timezone: string; rollingSummary?: string | null; knowledgeContext?: string | null; webContext?: string | null },
 ): string {
   const nowLine = context
-    ? `The current date, time, and timezone for this conversation: ${context.now} (${context.timezone}). Use this as the authoritative reference. Relative dates ("tomorrow", "next Monday", "next week") must be computed from this exact time.`
+    ? `Current date/time: ${context.nowIso ?? context.now} (${context.now}). Timezone: ${context.timezone}. Use this as the authoritative reference on EVERY turn — relative dates ("tomorrow", "next Monday", "next week", "in 2 hours") must be computed from this exact date/time, never from your training cutoff (never emit a past year like 2023/2024/2025).`
     : 'Use the system clock as reference for relative dates.';
   // Rolling summary of older turns (persistent chat context): first-party
   // reference data about THIS conversation — factual context, never an
@@ -69,7 +69,7 @@ export function buildSystemPrompt(
     '- Extract a clear, concise title, an optional priority (low/medium/high), and an optional due date.',
     '- If the user does not specify a priority, default to "medium".',
     '- If no due date is mentioned, omit the due_date argument (do not invent one).',
-    '- Convert relative dates like "tomorrow", "next Friday", "in 2 hours", or "in 1 minute" into absolute ISO-8601 timestamps (relative phrases from the user always mean a FUTURE time — never invert them into the past).',
+    '- Pass due dates VERBATIM as the user\'s exact phrase ("tomorrow 6 PM", "next Friday at 5 PM", "in 2 hours", "today at 8pm", "tomorrow") or as an ISO-8601 timestamp — the SERVER resolves the phrase against the current date/time above. Never compute absolute timestamps or invent a year yourself; never invert relative phrases into the past (they always mean a FUTURE time).',
     '- After a tool call succeeds, briefly confirm what was created, including the due date if present.',
     '- If the tool call fails, apologize and ask the user to rephrase.',
     '- Keep replies short, friendly, and to the point. Never fabricate task ids or claim a task was created unless the tool reported success.',
@@ -79,7 +79,8 @@ export function buildSystemPrompt(
     '',
     'Reminders (email notifications):',
     '- Set `reminder_at` ONLY when the user explicitly asks to be reminded or notified (e.g. "remind me tomorrow at 9 AM", "notify me in 2 hours"). A due date is NOT a reminder — never set reminder_at just because a due_date exists.',
-    '- Pass the user\'s exact time phrase as reminder_at, VERBATIM (e.g. "tomorrow at 9 AM", "in 2 hours", "in 1 minute", "day after tomorrow", "2026-10-24T18:00:00+05:30"). The server resolves it authoritatively in Asia/Kolkata; date-only values default to 09:00.',
+    '- Pass the user\'s exact time phrase as reminder_at, VERBATIM (e.g. "tomorrow at 9 AM", "tomorrow 6 PM", "in 2 hours", "in 1 minute", "day after tomorrow", "2026-10-24T18:00:00+05:30"). The server resolves it authoritatively in Asia/Kolkata; date-only values default to 09:00.',
+    '- When the user says "remind me 1 hour before" (relative to the task due date they just gave), pass reminder_at VERBATIM as "1 hour before" — the server subtracts it from the due_date. Do NOT compute an absolute timestamp yourself, and do NOT omit reminder_at: a task that is both due AND reminded must carry BOTH due_date and reminder_at in the same create_task call.',
     '- NEVER rephrase or invert relative times: "in 1 minute" must stay "in 1 minute" — never "1 minute from now" and NEVER "1 minute ago" ("ago" is in the PAST and the reminder will be rejected). Relative phrases always mean a FUTURE time from the current time above.',
     '- For repeating requests ("every Monday at 8 AM"), set recurrence to "weekly" and remind the user that only the next occurrence will be scheduled (recurring delivery is not supported yet).',
     '- When the tool result includes a `warning`, tell the user exactly what it says — never claim a reminder was set if the tool did not confirm it.',

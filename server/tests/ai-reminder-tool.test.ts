@@ -386,6 +386,163 @@ describe('create_task tool: reminders (Milestone 2)', () => {
     expect(reminder.task_id).toBe(task.id);
   });
 
+  // --- Scenario: "by tomorrow 6 PM and remind me 1 hour before" ------------
+
+  it('creates high-priority task due tomorrow 18:00 AND reminder tomorrow 17:00', async () => {
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          createTaskCall({
+            title: 'finalize my DEEKSH AI presentation slides',
+            priority: 'high',
+            due_date: 'tomorrow 6 PM',
+            reminder_at: '1 hour before',
+          }),
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('Created with a reminder 1 hour before.'));
+
+    await chat(
+      fakeCreateUserScopedClient(TOKEN),
+      USER,
+      'Add a high-priority task to finalize my DEEKSH AI presentation slides by tomorrow 6 PM and remind me 1 hour before',
+    );
+
+    // System prompt on this turn carried the live date anchor.
+    const firstCall = openaiCreate.mock.calls[0]![0] as { messages: Array<{ content?: string }> };
+    const systemContent = String(firstCall.messages[0]?.content ?? '');
+    expect(systemContent).toContain('Current date/time: 2026-10-23T04:00:00.000Z');
+    expect(systemContent).toContain('Friday');
+
+    const result = toolResult();
+    expect(result.success).toBe(true);
+    expect(result.reminder).toBeTruthy();
+
+    expect(fakeDb.tasks).toHaveLength(1);
+    expect(fakeDb.reminders).toHaveLength(1);
+
+    const task = fakeDb.tasks[0]!;
+    const reminder = fakeDb.reminders[0]!;
+    expect(task.priority).toBe('high');
+    // Tomorrow 18:00 IST = Oct 24 12:30 UTC; reminder 1h before = 17:00 IST.
+    expect(task.due_date).toBe('2026-10-24T12:30:00.000Z');
+    expect(reminder.reminder_at).toBe('2026-10-24T11:30:00.000Z');
+    expect(reminder.task_id).toBe(task.id);
+    expect(reminder.status).toBe('pending');
+  });
+
+  it('still creates the offset reminder when the model omits reminder_at (user-message fallback)', async () => {
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          createTaskCall({
+            title: 'finalize my DEEKSH AI presentation slides',
+            priority: 'high',
+            due_date: 'tomorrow 6 PM',
+            // reminder_at deliberately omitted by the model
+          }),
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('Created with a reminder 1 hour before.'));
+
+    await chat(
+      fakeCreateUserScopedClient(TOKEN),
+      USER,
+      'Add a high-priority task to finalize my DEEKSH AI presentation slides by tomorrow 6 PM and remind me 1 hour before',
+    );
+
+    const result = toolResult();
+    expect(result.success).toBe(true);
+    expect(result.reminder).toBeTruthy();
+    expect(fakeDb.tasks).toHaveLength(1);
+    expect(fakeDb.reminders).toHaveLength(1);
+    expect(fakeDb.tasks[0]!.due_date).toBe('2026-10-24T12:30:00.000Z');
+    expect(fakeDb.reminders[0]!.reminder_at).toBe('2026-10-24T11:30:00.000Z');
+    expect(fakeDb.reminders[0]!.task_id).toBe(fakeDb.tasks[0]!.id);
+  });
+
+  it('rescues a stale-year due_date from the user phrase (live Ollama failure shape)', async () => {
+    // Live probe shape: local model ignored the anchor, stamped a cutoff
+    // year, and the year repair alone landed ~10 months out. The user's
+    // own "by tomorrow 6 PM" must win over the model's absolute date.
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          createTaskCall({
+            title: 'finalize my DEEKSH AI presentation slides',
+            priority: 'high',
+            due_date: '2025-10-27T18:00:00+05:30',
+            reminder_at: '1 hour before',
+          }),
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('Created.'));
+
+    await chat(
+      fakeCreateUserScopedClient(TOKEN),
+      USER,
+      'Add a high-priority task to finalize my DEEKSH AI presentation slides by tomorrow 6 PM and remind me 1 hour before',
+    );
+
+    const result = toolResult();
+    expect(result.success).toBe(true);
+    expect(fakeDb.tasks).toHaveLength(1);
+    expect(fakeDb.reminders).toHaveLength(1);
+    // Frozen Oct 23 → tomorrow Oct 24 18:00 IST, reminder 17:00 IST.
+    expect(fakeDb.tasks[0]!.due_date).toBe('2026-10-24T12:30:00.000Z');
+    expect(fakeDb.reminders[0]!.reminder_at).toBe('2026-10-24T11:30:00.000Z');
+  });
+
+  it('user offset wins over a past-stamped model reminder_at (live failure shape 2)', async () => {
+    // Second live-probe shape: model stamped BOTH times in a cutoff year;
+    // the reminder rejected as "in the past" and sank the whole task.
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          createTaskCall({
+            title: 'finalize my DEEKSH AI presentation slides',
+            priority: 'high',
+            due_date: '2025-10-27T18:00:00+05:30',
+            reminder_at: '2025-10-27T17:00:00+05:30',
+          }),
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('Created.'));
+
+    await chat(
+      fakeCreateUserScopedClient(TOKEN),
+      USER,
+      'Add a high-priority task to finalize my DEEKSH AI presentation slides by tomorrow 6 PM and remind me 1 hour before',
+    );
+
+    const result = toolResult();
+    expect(result.success).toBe(true);
+    expect(fakeDb.tasks).toHaveLength(1);
+    expect(fakeDb.reminders).toHaveLength(1);
+    expect(fakeDb.tasks[0]!.due_date).toBe('2026-10-24T12:30:00.000Z');
+    expect(fakeDb.reminders[0]!.reminder_at).toBe('2026-10-24T11:30:00.000Z');
+  });
+
+  it('repairs a past-year (cutoff) due_date instead of failing date validation', async () => {
+    openaiCreate
+      .mockResolvedValueOnce(
+        assistantWithToolCalls([
+          createTaskCall({
+            title: 'Cutoff year task',
+            due_date: '2024-10-24T18:00:00+05:30',
+          }),
+        ]),
+      )
+      .mockResolvedValueOnce(assistantReply('Created.'));
+
+    await chat(fakeCreateUserScopedClient(TOKEN), USER, 'add a task due tomorrow 6 PM');
+
+    const result = toolResult();
+    expect(result.success).toBe(true);
+    expect(fakeDb.tasks).toHaveLength(1);
+    expect(fakeDb.tasks[0]!.due_date).toBe('2026-10-24T12:30:00.000Z');
+  });
+
   // --- Scenario: repeated tool calls do not stack reminders ----------------
 
   it('does not stack duplicate reminders for repeated identical tool calls', async () => {
