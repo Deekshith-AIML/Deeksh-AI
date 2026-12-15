@@ -224,7 +224,7 @@ export function CommandPalette() {
                         <span
                           className={cn(
                             'shrink-0 text-[11px]',
-                            selected ? 'text-slate-300' : 'text-muted',
+                            selected ? 'text-muted' : 'text-muted',
                           )}
                         >
                           {item.hint}

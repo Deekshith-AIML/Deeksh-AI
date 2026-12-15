@@ -24,7 +24,7 @@ interface EmailDraftCardProps {
 type SendStatus = 'idle' | 'sending' | 'sent' | 'error';
 
 const FIELD_CLASS =
-  'w-full rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-sm text-ink outline-none focus:border-slate-400 focus:bg-surface disabled:opacity-60';
+  'w-full rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent focus:bg-surface disabled:opacity-60';
 const LABEL_CLASS = 'block text-[11px] font-semibold uppercase tracking-wide text-muted';
 
 export function EmailDraftCard({ action }: EmailDraftCardProps) {

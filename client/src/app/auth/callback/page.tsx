@@ -80,9 +80,9 @@ export default function AuthCallbackPage() {
   }, [router]);
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-slate-100 px-4">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white">
+    <main className="flex min-h-dvh items-center justify-center bg-canvas px-4">
+      <div className="w-full max-w-sm rounded-2xl border border-line bg-elevated p-8 text-center shadow-sm">
+        <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-accent text-white">
           <Bot className="h-5 w-5" aria-hidden="true" />
         </div>
 
@@ -92,13 +92,13 @@ export default function AuthCallbackPage() {
               className="mx-auto mb-3 h-8 w-8 text-amber-500"
               aria-hidden="true"
             />
-            <h1 className="text-sm font-semibold text-slate-900">
+            <h1 className="text-sm font-semibold text-ink">
               Sign-in didn&apos;t complete
             </h1>
-            <p className="mt-2 text-xs leading-relaxed text-slate-500">{error}</p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">{error}</p>
             <Link
               href="/login"
-              className="mt-5 inline-flex h-9 items-center justify-center rounded-lg bg-slate-900 px-4 text-xs font-medium text-white transition-colors hover:bg-slate-700"
+              className="mt-5 inline-flex h-9 items-center justify-center rounded-lg bg-accent px-4 text-xs font-medium text-white transition-colors hover:opacity-90"
             >
               Back to sign in
             </Link>
@@ -106,13 +106,13 @@ export default function AuthCallbackPage() {
         ) : (
           <>
             <Loader2
-              className="mx-auto mb-3 h-6 w-6 animate-spin text-slate-400"
+              className="mx-auto mb-3 h-6 w-6 animate-spin text-muted"
               aria-hidden="true"
             />
-            <h1 className="text-sm font-semibold text-slate-900">
+            <h1 className="text-sm font-semibold text-ink">
               Completing sign-in…
             </h1>
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-xs text-muted">
               Verifying your Google session.
             </p>
           </>

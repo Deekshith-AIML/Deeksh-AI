@@ -46,7 +46,7 @@ const NEXT_LABEL: Record<TaskStatus, string> = {
 const PRIORITY_BAR: Record<Task['priority'], string> = {
   high: 'bg-rose-500',
   medium: 'bg-amber-500',
-  low: 'bg-slate-400',
+  low: 'bg-muted',
 };
 
 // ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ export function TaskCard({ task }: TaskCardProps) {
       {/* Reminder — an EMAIL NOTIFICATION (violet Bell styling, never merged
           with the due date above). Shows the active or last outcome. */}
       {activeReminder && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-violet-700">
+        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
           <Bell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
             Remind · {format(new Date(activeReminder.reminder_at), 'MMM d · h:mm a')}

@@ -44,9 +44,9 @@ export function FocusTimerBanner() {
     <div
       role="region"
       aria-label="Focus timer"
-      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 bg-slate-900/90 px-4 py-2 text-white backdrop-blur-md sm:px-6"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/[0.08] bg-neutral-950/90 px-4 py-2 text-white backdrop-blur-md sm:px-6"
     >
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
         <Timer className="h-4 w-4" aria-hidden="true" />
         Focusing
       </span>

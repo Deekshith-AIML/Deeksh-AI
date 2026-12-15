@@ -263,6 +263,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
       if (data.threadId) {
         persistThreadId(data.threadId);
         set({ threadId: data.threadId });
+        // Smart server-generated title: update the sidebar immediately
+        // (loadThreads below reconciles with the server list).
+        if (data.threadTitle) {
+          const titledId = data.threadId;
+          const titledValue = data.threadTitle;
+          set((state) => ({
+            threads: state.threads.some((t) => t.id === titledId)
+              ? state.threads.map((t) =>
+                  t.id === titledId ? { ...t, title: titledValue } : t,
+                )
+              : [
+                  {
+                    id: titledId,
+                    title: titledValue,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                  },
+                  ...state.threads,
+                ],
+          }));
+        }
         void get().loadThreads();
       }
       set((state) => ({

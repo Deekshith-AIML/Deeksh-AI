@@ -20,6 +20,7 @@
 import { useMemo } from 'react';
 import { AlertCircle, CalendarClock, CheckCircle2, Download, Flame } from 'lucide-react';
 import { useTaskStore } from '@/store/useTaskStore';
+import { useMemoryStore } from '@/store/useMemoryStore';
 import { useReminderStore } from '@/store/useReminderStore';
 import {
   remindersByTask,
@@ -29,7 +30,7 @@ import {
   type BoardFilter,
 } from '@/lib/taskFilters';
 import { cn } from '@/lib/utils';
-import { buildDigestMarkdown, digestFileName } from '@/lib/digest';
+import { buildDigestMarkdown, digestFileName, selectDigestMemories } from '@/lib/digest';
 
 const CHIPS: Array<{ filter: BoardFilter; label: string }> = [
   { filter: 'all', label: 'All' },
@@ -41,6 +42,7 @@ const CHIPS: Array<{ filter: BoardFilter; label: string }> = [
 export function DailyBriefingBar() {
   const tasks = useTaskStore((state) => state.tasks);
   const reminders = useReminderStore((state) => state.reminders);
+  const memories = useMemoryStore((state) => state.memories);
   const boardFilter = useTaskStore((state) => state.boardFilter);
   const setBoardFilter = useTaskStore((state) => state.setBoardFilter);
 
@@ -83,7 +85,12 @@ export function DailyBriefingBar() {
 
   /** One-click Markdown export of today's digest ($0, client-only). */
   const handleExportDigest = () => {
-    const markdown = buildDigestMarkdown(tasks, reminders);
+    const markdown = buildDigestMarkdown(
+      tasks,
+      reminders,
+      new Date(),
+      selectDigestMemories(memories),
+    );
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');

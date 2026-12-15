@@ -309,6 +309,8 @@ export interface ChatResponse {
   client_actions?: ClientAction[];
   /** Conversation thread this turn belongs to (persistent chat context). */
   threadId?: string;
+  /** Smart auto-generated thread title when one was just created this turn. */
+  threadTitle?: string;
   /**
    * Auto-extracted long-term memories saved from this turn's user message
    * (created or contradiction-updated). Absent/empty when nothing durable

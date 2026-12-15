@@ -139,7 +139,7 @@ export function ApiKeySettings({ collapsed = false }: ApiKeySettingsProps) {
             aria-hidden="true"
             className={cn(
               'ml-auto h-1.5 w-1.5 shrink-0 rounded-full',
-              hasKey ? 'bg-emerald-500' : 'bg-slate-400',
+              hasKey ? 'bg-emerald-500' : 'bg-muted',
             )}
           />
         )}

@@ -59,6 +59,7 @@ import {
 import {
   buildConversationContext,
   summarizeThreadNow,
+  heuristicThreadTitle,
   RECENT_MESSAGE_LIMIT,
 } from '../src/services/context.service.js';
 import { getMemorySettings } from '../src/services/memory.service.js';
@@ -483,6 +484,74 @@ describe('system prompt hygiene (no hallucinated examples)', () => {
     expect(prompt).toContain('NEVER invent or copy example tasks');
     expect(prompt).toContain('answer directly from the conversation history');
     expect(prompt).toContain('do NOT call `create_task`');
+  });
+
+  it('smart thread title: LLM title on first turn is persisted + returned as threadTitle', async () => {
+    resetFakeSupabase();
+    registerUser(TOKEN, USER, 'a@example.com');
+    const threadRes = await request(app).post('/api/chat/threads').set(auth()).send({});
+    openaiCreate.mockReset();
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply('Got it — noted for December 22.'))
+      .mockResolvedValueOnce(assistantReply('[]')) // auto-extraction: no facts
+      .mockResolvedValueOnce(assistantReply('Final Project Demo Plan'));
+
+    const res = await request(app)
+      .post('/api/chat')
+      .set(auth())
+      .send({
+        message: 'My final project demo is scheduled for December 22, 2026 and my roll number is 23BD1A6601.',
+        threadId: threadRes.body.threadId,
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.threadTitle).toBe('Final Project Demo Plan');
+    const thread = fakeDb.chat_threads.find((t) => t.id === res.body.threadId);
+    expect(thread?.title).toBe('Final Project Demo Plan');
+    // Third LLM call is the title prompt.
+    const titleCall = openaiCreate.mock.calls[2]![0] as {
+      messages: Array<{ content: string }>;
+    };
+    expect(titleCall.messages.map((m) => m.content).join('\n')).toContain('3-5 words');
+  });
+
+  it('smart thread title: heuristic fallback + uniqueness ("· 2") when LLM fails', async () => {
+    resetFakeSupabase();
+    registerUser(TOKEN, USER, 'a@example.com');
+    fakeDb.chat_threads.push({
+      id: 'thread-existing',
+      user_id: USER,
+      title: 'Discussing Quarterly Budget Planning Design',
+      rolling_summary: null,
+      summarized_through_id: null,
+      created_at: '2026-12-01T00:00:00.000Z',
+      updated_at: '2026-12-01T00:00:00.000Z',
+    });
+    openaiCreate.mockReset();
+    openaiCreate
+      .mockResolvedValueOnce(assistantReply('Sure — here is a planning outline.'))
+      .mockRejectedValueOnce(Object.assign(new Error('upstream 503'), { status: 503 }));
+
+    const threadRes = await request(app).post('/api/chat/threads').set(auth()).send({});
+    const message = 'Discussing quarterly budget planning for the design team roadmap';
+    const res = await request(app)
+      .post('/api/chat')
+      .set(auth())
+      .send({ message, threadId: threadRes.body.threadId });
+
+    expect(res.status).toBe(200);
+    expect(heuristicThreadTitle(message)).toBe('Discussing Quarterly Budget Planning Design');
+    expect(res.body.threadTitle).toBe('Discussing Quarterly Budget Planning Design · 2');
+    const thread = fakeDb.chat_threads.find((t) => t.id === res.body.threadId);
+    expect(thread?.title).toBe('Discussing Quarterly Budget Planning Design · 2');
+  });
+
+  it('heuristicThreadTitle strips filler and title-cases key words', () => {
+    expect(heuristicThreadTitle('hi can you please help me plan my GATE exam preparation')).toBe(
+      'Plan GATE Exam Preparation',
+    );
+    expect(heuristicThreadTitle('hello')).toBe('New Conversation');
+    expect(heuristicThreadTitle('/todo Buy milk tomorrow morning')).toBe('Buy Milk Tomorrow Morning');
   });
 
   it('permanently identifies as DEEKSH, never a generic Assistant/TaskMate', () => {

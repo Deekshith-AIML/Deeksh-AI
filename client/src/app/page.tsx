@@ -28,6 +28,7 @@ import { useChatStore } from '@/store/useChatStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { useTaskStore } from '@/store/useTaskStore';
 import { useReminderStore } from '@/store/useReminderStore';
+import { useMemoryStore } from '@/store/useMemoryStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import MediaPlayerBar from '@/components/MediaPlayerBar';
 import ActionBanner from '@/components/ActionBanner';
@@ -40,7 +41,7 @@ import WorkspaceTabs from '@/components/WorkspaceTabs';
 import SidebarThreadList from '@/components/SidebarThreadList';
 import ApiKeySettings from '@/components/ApiKeySettings';
 import LandingPage from '@/components/LandingPage';
-import { buildDigestMarkdown, digestFileName } from '@/lib/digest';
+import { buildDigestMarkdown, digestFileName, selectDigestMemories } from '@/lib/digest';
 import { cn } from '@/lib/utils';
 
 /** Chat error banner shown above the input when a send fails. */
@@ -103,6 +104,7 @@ function Dashboard() {
   const toggleSidebar = useWorkspaceStore((state) => state.toggleSidebar);
   const tasks = useTaskStore((state) => state.tasks);
   const reminders = useReminderStore((state) => state.reminders);
+  const memories = useMemoryStore((state) => state.memories);
 
   const handleNewChat = () => {
     setTab('chat');
@@ -119,7 +121,10 @@ function Dashboard() {
   };
 
   const handleExportDigest = () => {
-    downloadMarkdown(buildDigestMarkdown(tasks, reminders), digestFileName());
+    downloadMarkdown(
+      buildDigestMarkdown(tasks, reminders, new Date(), selectDigestMemories(memories)),
+      digestFileName(),
+    );
   };
 
   return (

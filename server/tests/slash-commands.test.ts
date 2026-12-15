@@ -475,3 +475,54 @@ describe('slash-command fast path: /search and /play (Pass 2)', () => {
     expect(openaiCreate).not.toHaveBeenCalled();
   });
 });
+
+describe('/digest Remembered context', () => {
+  beforeEach(() => {
+    resetFakeSupabase();
+    registerUser(TOKEN_A, USER_A, 'a@example.com');
+    openaiCreate.mockReset();
+    openaiCreate.mockResolvedValue(assistantReply('LLM reply'));
+  });
+
+  function seedMemory(overrides: Record<string, unknown> = {}) {
+    const row = {
+      id: randomUUID(),
+      user_id: USER_A,
+      content: 'User has a demo.',
+      category: 'fact',
+      status: 'active',
+      pinned: false,
+      sensitivity: 'normal',
+      superseded_by: null,
+      expired_at: null,
+      created_at: '2026-12-01T00:00:00.000Z',
+      updated_at: '2026-12-01T00:00:00.000Z',
+      ...overrides,
+    };
+    fakeDb.memories.push(row as never);
+    return row;
+  }
+
+  it('appends ## Remembered context, pinned first then deadlines, with 📌 prefix', async () => {
+    seedMemory({ content: 'User exam is on December 28, 2026.', category: 'deadline', updated_at: '2026-12-10T00:00:00.000Z' });
+    seedMemory({ content: 'User lives in Hyderabad.', category: 'fact', pinned: true, updated_at: '2026-12-01T00:00:00.000Z' });
+    seedMemory({ content: 'User likes tea.', category: 'preference', updated_at: '2026-12-12T00:00:00.000Z' });
+
+    const res = await postChat('/digest');
+
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('## Remembered context (3)');
+    const pinnedIdx = res.body.reply.indexOf('📌 [fact] User lives in Hyderabad.');
+    const deadlineIdx = res.body.reply.indexOf('[deadline] User exam is on December 28, 2026.');
+    const prefIdx = res.body.reply.indexOf('[preference] User likes tea.');
+    expect(pinnedIdx).toBeGreaterThan(-1);
+    expect(deadlineIdx).toBeGreaterThan(pinnedIdx);
+    expect(prefIdx).toBeGreaterThan(deadlineIdx);
+  });
+
+  it('renders "- None" when the user has no memories', async () => {
+    const res = await postChat('/digest');
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain('## Remembered context (0)\n- None');
+  });
+});

@@ -250,6 +250,9 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     //    turns, so the model knows what actions were just executed) and
     //    kick off background rolling summarization when due. Never
     //    blocks or breaks the response.
+    // Capture title state BEFORE appendTurn overwrites the row with its
+    // raw first-message placeholder (the snapshot object may alias it).
+    const hadTitleBeforeTurn = Boolean(thread?.title);
     if (thread) {
       try {
         await contextService.appendTurn(db, thread.id, userId, userMessage, {
@@ -266,6 +269,31 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
       }
     }
 
+    // 7b. Smart thread title: on a thread's first exchange (snapshot title
+    //     still null), generate a crisp 3–5 word title (fast LLM with
+    //     heuristic fallback), persist it over appendTurn's raw-truncation
+    //     placeholder, and return it as `threadTitle` for instant sidebar
+    //     updates. Best-effort — never blocks or breaks the response.
+    let threadTitle: string | undefined;
+    if (thread && !hadTitleBeforeTurn && !slash) {
+      try {
+        const generated = await contextService.generateSmartThreadTitle(
+          db,
+          userId,
+          thread.id,
+          userMessage,
+          response.reply,
+          { geminiApiKey: byokGeminiApiKey },
+        );
+        if (generated) threadTitle = generated;
+      } catch (err) {
+        console.warn(
+          '[chat] thread title generation skipped (non-fatal):',
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
     // 8. Consent-gated durable extraction (Milestone 4.1 — Task C):
     //    enqueues ONLY when automatic_memory_extraction is ON; never blocks
     //    the response, never runs when consent is off (default).
@@ -273,7 +301,7 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
       void MemoryService.enqueueMemoryExtraction(db, userId, messageId);
     }
 
-    res.status(200).json(response);
+    res.status(200).json(threadTitle ? { ...response, threadTitle } : response);
   } catch (err) {
     next(err);
   }

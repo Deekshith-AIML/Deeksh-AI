@@ -38,7 +38,7 @@ function readFileAsText(file: File): Promise<string> {
 }
 
 const FIELD_CLASS =
-  'w-full rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-sm text-ink outline-none focus:border-slate-400 focus:bg-elevated disabled:opacity-60';
+  'w-full rounded-lg border border-line bg-subtle px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent focus:bg-elevated disabled:opacity-60';
 
 export function KnowledgePanel() {
   const [docs, setDocs] = useState<KnowledgePanelDoc[]>([]);
@@ -134,7 +134,7 @@ export function KnowledgePanel() {
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={saving}
-          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-subtle px-2 py-1 text-xs font-medium text-ink2 hover:bg-slate-200 disabled:opacity-60"
+          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-subtle px-2 py-1 text-xs font-medium text-ink2 hover:bg-subtle disabled:opacity-60"
         >
           <Upload className="h-3.5 w-3.5" aria-hidden="true" />
           Upload .txt/.md
@@ -173,7 +173,7 @@ export function KnowledgePanel() {
           type="button"
           onClick={() => void saveNote()}
           disabled={saving || !title.trim() || !content.trim()}
-          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-60"
+          className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60"
         >
           {saving ? 'Saving…' : 'Save Note'}
         </button>
@@ -196,7 +196,7 @@ export function KnowledgePanel() {
                 <StickyNote className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
               )}
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-slate-800">{doc.title}</p>
+                <p className="truncate text-sm font-medium text-ink">{doc.title}</p>
                 <p className="text-[11px] text-muted">
                   {doc.chunk_count} chunk{doc.chunk_count === 1 ? '' : 's'} ·{' '}
                   {format(new Date(doc.created_at), 'MMM d, h:mm a')}
@@ -206,7 +206,7 @@ export function KnowledgePanel() {
                 type="button"
                 onClick={() => void handleDelete(doc.id)}
                 aria-label={`Delete "${doc.title}"`}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-300 opacity-0 hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 group-hover:opacity-100"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted opacity-0 hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 group-hover:opacity-100"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

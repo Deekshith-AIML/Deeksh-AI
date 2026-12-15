@@ -54,8 +54,8 @@ const config: Config = {
           low: '#22c55e',
         },
         status: {
-          todo: '#94a3b8',
-          in_progress: '#3b82f6',
+          todo: '#a8a29e',
+          in_progress: '#b45309',
           done: '#10b981',
         },
       },

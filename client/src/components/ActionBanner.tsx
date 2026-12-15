@@ -30,7 +30,7 @@ export function ActionBanner() {
   return (
     <div
       role="status"
-      className="fixed left-1/2 top-3 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-slate-900 py-1.5 pl-3 pr-1.5 text-xs font-medium text-white shadow-lg"
+      className="fixed left-1/2 top-3 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-accent py-1.5 pl-3 pr-1.5 text-xs font-medium text-white shadow-lg"
     >
       <a
         href={openedUrl.url}

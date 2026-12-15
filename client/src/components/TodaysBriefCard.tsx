@@ -145,7 +145,7 @@ export function TodaysBriefCard({ compact = false }: TodaysBriefCardProps) {
               className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-subtle"
             >
               <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all"
+                className="h-full rounded-full bg-gradient-to-r from-accent to-emerald-400 transition-all"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -188,7 +188,7 @@ export function TodaysBriefCard({ compact = false }: TodaysBriefCardProps) {
                       aria-hidden="true"
                       className={cn(
                         'h-2 w-2 shrink-0 rounded-full',
-                        task.overdue ? 'bg-red-500' : 'bg-indigo-500',
+                        task.overdue ? 'bg-red-500' : 'bg-accent',
                       )}
                     />
                     <span className="min-w-0 flex-1">

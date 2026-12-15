@@ -34,8 +34,8 @@ interface ColumnConfig {
 }
 
 const COLUMNS: ColumnConfig[] = [
-  { status: 'todo', title: 'To Do', accentColor: 'bg-slate-400' },
-  { status: 'in_progress', title: 'In Progress', accentColor: 'bg-blue-500' },
+  { status: 'todo', title: 'To Do', accentColor: 'bg-muted' },
+  { status: 'in_progress', title: 'In Progress', accentColor: 'bg-amber-500' },
   { status: 'done', title: 'Done', accentColor: 'bg-emerald-500' },
 ];
 

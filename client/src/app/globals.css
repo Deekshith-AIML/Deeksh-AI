@@ -18,52 +18,70 @@
    Design tokens per theme
    --------------------------------------------------------------------------- */
 
+/*
+ * Palette (2026 editorial overhaul — zero blue/grey):
+ *   light    warm alabaster/stone paper, terracotta-burnt-amber accent
+ *   dark     true-black obsidian, champagne-bronze accent (#D49B35 family,
+ *            deepened to #C08A2D so white button text stays legible)
+ *   midnight deep carbon, emerald accent, warm platinum ink
+ * Spec aliases (--bg-primary / --accent / --border-line) are defined per
+ * theme alongside the legacy token names Tailwind is configured with.
+ */
 :root,
 [data-theme='light'] {
-  --bg-canvas: #f8fafc;
-  --bg-surface: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-subtle: #f1f5f9;
-  --border-subtle: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #94a3b8;
-  --accent-primary: #4f46e5;
-  --accent-glow: rgba(79, 70, 229, 0.35);
-  --accent-soft: #eef2ff;
+  --bg-canvas: #f8f6f1;
+  --bg-surface: #f1ede4;
+  --bg-elevated: #fdfbf7;
+  --bg-subtle: #efe9dc;
+  --border-subtle: #e2ddd2;
+  --border-strong: #d6cfbe;
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-muted: #a8a29e;
+  --accent-primary: #b45309;
+  --accent-glow: rgba(180, 83, 9, 0.35);
+  --accent-soft: #f5ebdd;
+  --bg-primary: var(--bg-canvas);
+  --accent: var(--accent-primary);
+  --border-line: var(--border-subtle);
   color-scheme: light;
 }
 
 [data-theme='dark'] {
-  --bg-canvas: #0f1117;
-  --bg-surface: #161922;
-  --bg-elevated: #1b1f2a;
-  --bg-subtle: #1e2330;
-  --border-subtle: #252a37;
-  --border-strong: #323a4d;
-  --text-primary: #f8fafc;
-  --text-secondary: #c3cbd9;
-  --text-muted: #7c8698;
-  --accent-primary: #6366f1;
-  --accent-glow: rgba(99, 102, 241, 0.4);
-  --accent-soft: rgba(99, 102, 241, 0.14);
+  --bg-canvas: #050505;
+  --bg-surface: #0f0f12;
+  --bg-elevated: #16161a;
+  --bg-subtle: #1b1b20;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f5f5f7;
+  --text-secondary: #c9c9ce;
+  --text-muted: #8e8e93;
+  --accent-primary: #c08a2d;
+  --accent-glow: rgba(212, 155, 53, 0.35);
+  --accent-soft: rgba(212, 155, 53, 0.14);
+  --bg-primary: var(--bg-canvas);
+  --accent: var(--accent-primary);
+  --border-line: var(--border-subtle);
   color-scheme: dark;
 }
 
 [data-theme='midnight'] {
-  --bg-canvas: #06080d;
-  --bg-surface: rgba(13, 17, 26, 0.9);
-  --bg-elevated: rgba(17, 23, 38, 0.92);
-  --bg-subtle: rgba(24, 31, 48, 0.85);
-  --border-subtle: #1c2333;
-  --border-strong: #2a3550;
-  --text-primary: #eef2ff;
-  --text-secondary: #b9c4dc;
-  --text-muted: #74829e;
-  --accent-primary: #818cf8;
-  --accent-glow: rgba(99, 102, 241, 0.45);
-  --accent-soft: rgba(34, 211, 238, 0.12);
+  --bg-canvas: #08090a;
+  --bg-surface: #111215;
+  --bg-elevated: #17191c;
+  --bg-subtle: #1e2023;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #f2f0eb;
+  --text-secondary: #b8b2a7;
+  --text-muted: #8a8578;
+  --accent-primary: #2e9e77;
+  --accent-glow: rgba(46, 158, 119, 0.35);
+  --accent-soft: rgba(46, 158, 119, 0.16);
+  --bg-primary: var(--bg-canvas);
+  --accent: var(--accent-primary);
+  --border-line: var(--border-subtle);
   color-scheme: dark;
 }
 
@@ -84,11 +102,11 @@
     font-feature-settings: 'rlig' 1, 'calt' 1;
   }
 
-  /* Midnight: subtle top radial indigo ambient glow over obsidian. */
+  /* Midnight: subtle top radial emerald ambient glow over carbon. */
   [data-theme='midnight'] body {
     background-image: radial-gradient(
       ellipse 90% 55% at 50% -10%,
-      rgba(99, 102, 241, 0.18),
+      rgba(46, 158, 119, 0.1),
       transparent 65%
     );
   }
@@ -151,31 +169,40 @@ body {
   }
 
   /*
-   * Today's Brief card surface — refined low-contrast gradient per theme
+   * Today's Brief card surface — warm low-contrast gradient per theme
    * (this app switches themes via [data-theme], not the .dark class, so
    * the dark/midnight values live here rather than in dark: utilities):
-   *   light:    frosted white — from-indigo-50/70 via-white to-slate-50/80,
-   *             border-slate-200/80
-   *   dark/*:   deep obsidian — from-indigo-500/[0.08] via-slate-900/90
-   *             to-emerald-500/[0.06], border-white/[0.08]
+   *   light:    alabaster paper (#FDFBF7 → #F1EDE4), border #E2DDD2
+   *   dark:     obsidian (#16161A sheen over #0F0F12/#050505),
+   *             champagne-bronze whisper, border-white/[0.08]
+   *   midnight: carbon (#17191C over #111215/#08090A), emerald whisper,
+   *             border-white/[0.07]
    */
   .brief-surface {
-    border: 1px solid rgba(226, 232, 240, 0.8);
+    border: 1px solid #e2ddd2;
     background: linear-gradient(
       135deg,
-      rgba(238, 242, 255, 0.7),
-      #ffffff 45%,
-      rgba(248, 250, 252, 0.8)
+      rgba(253, 251, 247, 0.95),
+      rgba(241, 237, 228, 0.9) 55%,
+      rgba(248, 246, 241, 0.95)
     );
   }
-  [data-theme='dark'] .brief-surface,
-  [data-theme='midnight'] .brief-surface {
+  [data-theme='dark'] .brief-surface {
     border: 1px solid rgba(255, 255, 255, 0.08);
     background: linear-gradient(
       135deg,
-      rgba(79, 70, 229, 0.08),
-      rgba(15, 23, 42, 0.9) 45%,
-      rgba(16, 185, 129, 0.06)
+      rgba(22, 22, 26, 0.96),
+      rgba(15, 15, 18, 0.92) 55%,
+      rgba(212, 155, 53, 0.06)
+    );
+  }
+  [data-theme='midnight'] .brief-surface {
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: linear-gradient(
+      135deg,
+      rgba(23, 25, 28, 0.96),
+      rgba(17, 18, 21, 0.94) 55%,
+      rgba(46, 158, 119, 0.07)
     );
   }
 }

@@ -100,7 +100,7 @@ export function ThreadSwitcher() {
                         e.stopPropagation();
                         void deleteThread(thread.id);
                       }}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-300 hover:bg-red-50 hover:text-red-600"
+                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-red-50 hover:text-red-600"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>

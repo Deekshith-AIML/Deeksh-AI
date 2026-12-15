@@ -38,7 +38,7 @@ import type { Reminder, ReminderStatus } from '@/types';
 
 const STATUS_STYLES: Record<ReminderStatus, { label: string; className: string }> = {
   pending: { label: 'Scheduled', className: 'bg-accentsoft text-accent ring-1 ring-line' },
-  claimed: { label: 'Sending…', className: 'border border-blue-500/25 bg-blue-500/15 text-blue-600' },
+  claimed: { label: 'Sending…', className: 'border border-amber-500/25 bg-amber-500/15 text-amber-600' },
   sent: {
     label: 'Delivered',
     className: 'border border-emerald-500/25 bg-emerald-500/15 text-emerald-600',

@@ -22,6 +22,7 @@ const { apiMock } = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ default: apiMock }));
 
 import ChatContainer from '@/components/chat/ChatContainer';
+import SidebarThreadList from '@/components/SidebarThreadList';
 import { useChatStore } from '@/store/useChatStore';
 import { useTaskStore } from '@/store/useTaskStore';
 import { useReminderStore } from '@/store/useReminderStore';
@@ -160,6 +161,42 @@ describe('"New Chat" thread reset', () => {
     await useChatStore.getState().sendMessage('fresh start');
     const chatCall = apiMock.post.mock.calls.find((c) => c[0] === '/chat');
     expect((chatCall![1] as Record<string, unknown>).threadId).toBe(NEW_THREAD);
+  });
+});
+
+describe('smart thread title (live sidebar update)', () => {
+  it('applies threadTitle from the chat response to Recent Conversations immediately', async () => {
+    // /chat/threads refetch never resolves: the title can only arrive via
+    // the in-store threadTitle update, proving the live sidebar update.
+    apiMock.get.mockImplementation((url: string) => {
+      if (String(url).startsWith('/chat/threads')) return new Promise(() => undefined);
+      return Promise.resolve({ data: { reminders: [], tasks: [] } });
+    });
+    apiMock.post.mockResolvedValue({
+      data: {
+        reply: 'ok',
+        model: 'test',
+        threadId: STORED_THREAD,
+        threadTitle: 'Final Project Demo Plan',
+      },
+    });
+    useChatStore.setState({
+      threadId: STORED_THREAD,
+      threads: [
+        {
+          id: STORED_THREAD,
+          title: 'my final project demo is scheduled for december…',
+          created_at: '2026-12-13T00:00:00.000Z',
+          updated_at: '2026-12-13T00:00:00.000Z',
+        },
+      ],
+    });
+
+    render(<SidebarThreadList />);
+    await useChatStore.getState().sendMessage('my final project demo plan');
+
+    expect(useChatStore.getState().threads[0]?.title).toBe('Final Project Demo Plan');
+    expect(await screen.findByText('Final Project Demo Plan')).toBeInTheDocument();
   });
 });
 

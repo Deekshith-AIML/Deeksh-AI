@@ -255,7 +255,12 @@ describe('auto-extraction over HTTP chat', () => {
     const res = await request(app).post('/api/chat').set(auth()).send({ message: 'hello' });
     expect(res.status).toBe(200);
     expect(res.body.memoriesSaved).toBeUndefined();
-    expect(openaiCreate).toHaveBeenCalledTimes(1);
+    // No extraction LLM call on trivial turns (a title-generation call on
+    // the first turn is a separate feature and may also appear).
+    const allPrompts = openaiCreate.mock.calls
+      .map((c) => JSON.stringify(c[0]))
+      .join('\n');
+    expect(allPrompts).not.toContain('extract durable personal facts');
     expect(fakeDb.memories).toHaveLength(0);
   });
 

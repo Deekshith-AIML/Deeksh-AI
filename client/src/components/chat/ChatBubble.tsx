@@ -92,7 +92,7 @@ export function ChatBubble({ message }: ChatBubbleProps) {
               .map((m) => (
                 <span
                   key={m.id}
-                  className="mt-2 flex items-center gap-1.5 rounded-full bg-indigo-50 py-1 pl-2.5 pr-1.5 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200"
+                  className="mt-2 flex items-center gap-1.5 rounded-full bg-accentsoft py-1 pl-2.5 pr-1.5 text-xs font-medium text-accent ring-1 ring-line"
                 >
                   <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="min-w-0">
@@ -104,7 +104,7 @@ export function ChatBubble({ message }: ChatBubbleProps) {
                     onClick={() =>
                       setDismissedMemoryIds((prev) => new Set(prev).add(m.id))
                     }
-                    className="shrink-0 rounded-full p-0.5 hover:bg-indigo-100"
+                    className="shrink-0 rounded-full p-0.5 hover:bg-subtle"
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
                   </button>

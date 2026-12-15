@@ -172,7 +172,7 @@ export function MemoryManager({ collapsed = false }: MemoryManagerProps) {
         <Brain className="h-4 w-4 shrink-0" aria-hidden="true" />
         {!collapsed && <span>Memory</span>}
         {totalCount > 0 && (
-          <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-200">
+          <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-accentsoft px-1.5 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-line">
             {totalCount}
           </span>
         )}
@@ -191,7 +191,7 @@ export function MemoryManager({ collapsed = false }: MemoryManagerProps) {
             className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-line bg-surface shadow-xl"
           >
             <header className="flex items-center gap-2 border-b border-line px-4 py-3">
-              <Brain className="h-5 w-5 text-indigo-600" aria-hidden="true" />
+              <Brain className="h-5 w-5 text-accent" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-ink">Memory</h2>
               <span className="text-xs text-muted">{totalCount} saved</span>
               <button
@@ -235,7 +235,7 @@ export function MemoryManager({ collapsed = false }: MemoryManagerProps) {
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search memories…"
                   aria-label="Search memories"
-                  className="w-full rounded-md border border-linestrong bg-elevated py-1.5 pl-7 pr-2 text-xs text-ink placeholder:text-muted focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full rounded-md border border-linestrong bg-elevated py-1.5 pl-7 pr-2 text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
                 />
               </form>
 
@@ -261,7 +261,7 @@ export function MemoryManager({ collapsed = false }: MemoryManagerProps) {
                   {memories.map((memory) => (
                     <li key={memory.id} className="rounded-lg border border-line bg-elevated p-3">
                       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200">
+                        <span className="inline-flex items-center rounded-full bg-accentsoft px-2 py-0.5 text-[11px] font-medium text-accent ring-1 ring-line">
                           {CATEGORY_LABELS[memory.category] ?? memory.category}
                         </span>
                         {memory.pinned && (
@@ -313,7 +313,7 @@ export function MemoryManager({ collapsed = false }: MemoryManagerProps) {
                             aria-label="Edit fact"
                             rows={2}
                             maxLength={4000}
-                            className="min-w-0 flex-1 rounded-md border border-linestrong bg-surface px-2 py-1.5 text-sm text-ink focus:border-indigo-500 focus:outline-none"
+                            className="min-w-0 flex-1 rounded-md border border-linestrong bg-surface px-2 py-1.5 text-sm text-ink focus:border-accent focus:outline-none"
                           />
                           <div className="flex shrink-0 flex-col gap-1">
                             <button

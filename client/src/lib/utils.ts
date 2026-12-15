@@ -12,7 +12,7 @@ import { twMerge } from 'tailwind-merge';
  * Combines `clsx` (conditional classnames) with `tailwind-merge`
  * (deduplicates conflicting utilities, e.g. `p-2 p-4` → `p-4`).
  *
- * @example cn('px-2', isActive && 'bg-slate-900 text-white', className)
+ * @example cn('px-2', isActive && 'bg-accent text-white', className)
  */
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));

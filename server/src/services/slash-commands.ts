@@ -232,10 +232,17 @@ function isSameDay(a: Date, b: Date): boolean {
  * Mirrored client-side by `client/src/lib/digest.ts` for the
  * one-click Export button (same section structure).
  */
+export interface DigestMemoryEntry {
+  content: string;
+  category: string;
+  pinned?: boolean;
+}
+
 export function buildDigestMarkdown(
   tasks: Task[],
   docs: KnowledgeDoc[],
   now: Date = new Date(),
+  memories: DigestMemoryEntry[] = [],
 ): string {
   const dateLabel = now.toISOString().slice(0, 10);
   const nowMs = now.getTime();
@@ -282,6 +289,11 @@ export function buildDigestMarkdown(
     section(
       'Saved notes',
       docs.slice(0, 10).map((d) => `- ${d.title} (${d.source_type})`),
+    ),
+    '',
+    section(
+      'Remembered context',
+      memories.map((m) => `- ${m.pinned ? '📌 ' : ''}[${m.category}] ${m.content}`),
     ),
   );
 
@@ -510,7 +522,37 @@ export async function executeSlashCommand(
       taskService.listTasks(client, userId),
       listDocuments(client, userId).catch(() => [] as KnowledgeDoc[]),
     ]);
-    const markdown = buildDigestMarkdown(allTasks, docs);
+    // Remembered context: pinned first, then deadlines, then most recently
+    // updated — top 8 active/needs_review memories, best-effort.
+    let digestMemories: DigestMemoryEntry[] = [];
+    try {
+      const { data } = await client
+        .from('memories')
+        .select('*')
+        .eq('user_id', userId)
+        .in('status', ['active', 'needs_review'])
+        .limit(50);
+      const rows = (Array.isArray(data) ? data : []) as Array<{
+        content: string;
+        category: string;
+        pinned?: boolean;
+        updated_at?: string;
+      }>;
+      digestMemories = rows
+        .sort((a, b) => {
+          const pinDiff = Number(b.pinned === true) - Number(a.pinned === true);
+          if (pinDiff !== 0) return pinDiff;
+          const aDeadline = a.category === 'deadline' ? 0 : 1;
+          const bDeadline = b.category === 'deadline' ? 0 : 1;
+          if (aDeadline !== bDeadline) return aDeadline - bDeadline;
+          return String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''));
+        })
+        .slice(0, 8)
+        .map((m) => ({ content: m.content, category: m.category, pinned: m.pinned === true }));
+    } catch {
+      digestMemories = [];
+    }
+    const markdown = buildDigestMarkdown(allTasks, docs, new Date(), digestMemories);
     return slashReply(markdown, false);
   }
 

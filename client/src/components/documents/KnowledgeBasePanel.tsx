@@ -26,7 +26,7 @@ import type {
 const STATUS_COLORS: Record<DocumentStatus, string> = {
   uploaded: 'bg-subtle text-ink2',
   pending: 'bg-amber-100 text-amber-700',
-  processing: 'bg-blue-100 text-blue-700',
+  processing: 'bg-accentsoft text-accent',
   ready: 'bg-emerald-100 text-emerald-700',
   failed: 'bg-red-100 text-red-700',
   deleting: 'bg-subtle text-ink2',
@@ -186,7 +186,7 @@ export function KnowledgeBasePanel() {
     <section className="rounded-2xl border border-line bg-elevated p-4 shadow-sm">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg font-semibold text-ink">Knowledge Base</h2>
-        <label className="cursor-pointer rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800">
+        <label className="cursor-pointer rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90">
           <Upload className="mr-1.5 inline h-4 w-4" />
           Upload
           <input
@@ -246,7 +246,7 @@ export function KnowledgeBasePanel() {
           type="button"
           onClick={() => void handleSearch()}
           disabled={searching}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-60"
         >
           {searching ? (
             <Loader2 className="h-4 w-4 animate-spin" />

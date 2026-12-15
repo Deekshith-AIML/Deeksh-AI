@@ -75,7 +75,7 @@ function formatDate(iso: string | null): string {
 
 function CategoryPill({ category }: { category: MemoryCategory }) {
   return (
-    <span className="inline-flex shrink-0 items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200">
+    <span className="inline-flex shrink-0 items-center rounded-full bg-accentsoft px-2 py-0.5 text-[11px] font-medium text-accent ring-1 ring-line">
       {CATEGORY_LABELS[category] ?? category}
     </span>
   );
@@ -117,7 +117,7 @@ function ToggleRow({
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 h-4 w-4 shrink-0 rounded border-linestrong text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
+        className="mt-0.5 h-4 w-4 shrink-0 rounded border-linestrong text-accent focus:ring-accent disabled:opacity-50"
       />
       <span className="min-w-0">
         <span className="block text-xs font-medium text-ink">{label}</span>
@@ -173,7 +173,7 @@ function SettingsSection() {
           value={settings.similarity_threshold}
           disabled={isMutating}
           onChange={(e) => updateSettings({ similarity_threshold: Number(e.target.value) })}
-          className="h-1 flex-1 accent-indigo-600"
+          className="h-1 flex-1 accent-accent"
         />
         <span className="w-9 text-right text-xs tabular-nums text-ink2">
           {settings.similarity_threshold.toFixed(2)}
@@ -233,7 +233,7 @@ function AddMemoryForm() {
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value as MemoryCategory)}
-          className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-indigo-500 focus:outline-none"
+          className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-accent focus:outline-none"
         >
           {(Object.keys(CATEGORY_LABELS) as MemoryCategory[]).map((c) => (
             <option key={c} value={c}>
@@ -316,7 +316,7 @@ function MemoryRow({
             onChange={(e) => setDraft(e.target.value)}
             rows={2}
             maxLength={4000}
-            className="flex-1 rounded-md border border-linestrong px-2 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+            className="flex-1 rounded-md border border-linestrong px-2 py-1.5 text-sm focus:border-accent focus:outline-none"
           />
           <div className="flex flex-col gap-1">
             <Button type="button" variant="default" disabled={isMutating} onClick={saveEdit}>
@@ -448,14 +448,14 @@ function FilterBar({
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder="Search memories…"
           aria-label="Search memories"
-          className="w-full rounded-md border border-linestrong bg-elevated py-1.5 pl-7 pr-2 text-xs text-ink placeholder:text-muted focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          className="w-full rounded-md border border-linestrong bg-elevated py-1.5 pl-7 pr-2 text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
         />
       </div>
       <select
         value={category}
         onChange={(e) => onCategoryChange(e.target.value)}
         aria-label="Filter by category"
-        className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-indigo-500 focus:outline-none"
+        className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-accent focus:outline-none"
       >
         <option value="">All categories</option>
         {(Object.keys(CATEGORY_LABELS) as MemoryCategory[]).map((c) => (
@@ -468,7 +468,7 @@ function FilterBar({
         value={status}
         onChange={(e) => onStatusChange(e.target.value as 'all' | 'active' | 'needs_review')}
         aria-label="Filter by status"
-        className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-indigo-500 focus:outline-none"
+        className="rounded-md border border-linestrong bg-elevated px-2 py-1.5 text-xs text-ink2 focus:border-accent focus:outline-none"
       >
         <option value="all">All statuses</option>
         <option value="active">Active</option>
@@ -525,7 +525,7 @@ export function MemoryPanel() {
   return (
     <section aria-label="Long-term memory" className="mb-4">
       <header className="mb-2 flex items-center gap-2">
-        <Brain className="h-5 w-5 text-indigo-600" aria-hidden="true" />
+        <Brain className="h-5 w-5 text-accent" aria-hidden="true" />
         <h2 className="text-sm font-semibold text-ink">Memory</h2>
         <span className="text-xs text-muted">
           {active.length} active{review.length > 0 ? ` · ${review.length} to review` : ''}

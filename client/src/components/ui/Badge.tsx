@@ -35,11 +35,11 @@ const variantClasses: Record<BadgeVariant, string> = {
   medium: 'bg-amber-100 text-amber-800 ring-1 ring-amber-200',
   low: 'bg-green-100 text-green-700 ring-1 ring-green-200',
   // Status variants
-  todo: 'bg-slate-100 text-slate-600 ring-1 ring-slate-200',
-  in_progress: 'bg-blue-100 text-blue-700 ring-1 ring-blue-200',
+  todo: 'bg-subtle text-ink2 ring-1 ring-line',
+  in_progress: 'border border-amber-500/25 bg-amber-500/15 text-amber-700',
   done: 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-200',
   // Fallback
-  default: 'bg-slate-100 text-slate-600 ring-1 ring-slate-200',
+  default: 'bg-subtle text-ink2 ring-1 ring-line',
 };
 
 // ---------------------------------------------------------------------------

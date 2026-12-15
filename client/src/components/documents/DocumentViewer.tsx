@@ -105,7 +105,7 @@ function resolveActiveChunk(
 /** Small location badge shared by the three renderers. */
 function LocationBadge({ children }: { children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700">
+    <span className="inline-flex items-center rounded-full bg-subtle px-2 py-0.5 text-xs font-medium text-ink2">
       {children}
     </span>
   );
@@ -124,7 +124,7 @@ function DownloadActions({
         href={objectUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+        className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90"
       >
         <ExternalLink className="h-4 w-4" />
         Open original
@@ -132,7 +132,7 @@ function DownloadActions({
       <a
         href={objectUrl}
         download={filename}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-elevated px-3 py-1.5 text-sm font-medium text-ink2 hover:bg-subtle"
       >
         <Download className="h-4 w-4" />
         Download
@@ -220,8 +220,8 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
 
   if (loading) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-slate-100">
-        <div className="flex items-center gap-2 text-sm text-slate-500">
+      <main className="flex min-h-dvh items-center justify-center bg-canvas">
+        <div className="flex items-center gap-2 text-sm text-muted">
           <Loader2 className="h-5 w-5 animate-spin" />
           Opening document…
         </div>
@@ -231,22 +231,22 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
 
   if (error || !data) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-slate-100 px-4">
-        <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-sm">
+      <main className="flex min-h-dvh items-center justify-center bg-canvas px-4">
+        <div className="w-full max-w-md rounded-2xl border border-red-200 bg-elevated p-6 shadow-sm">
           <div className="mb-3 flex items-center gap-2 text-red-700">
             <AlertCircle className="h-5 w-5" />
             <h1 className="text-lg font-semibold">Document unavailable</h1>
           </div>
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-ink2">
             {error ?? 'This document could not be opened.'}
           </p>
-          <p className="mt-2 text-xs text-slate-400">
+          <p className="mt-2 text-xs text-muted">
             It may have been deleted, may still be processing, or may belong to another
             account.
           </p>
           <Link
             href="/"
-            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:opacity-90"
           >
             <ArrowLeft className="h-4 w-4" />
             Back to dashboard
@@ -276,22 +276,22 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
   const visibleChunks = data.chunks.slice(windowStart, windowEnd);
 
   return (
-    <main className="min-h-dvh bg-slate-100 pb-10">
-      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white">
+    <main className="min-h-dvh bg-canvas pb-10">
+      <header className="sticky top-0 z-10 border-b border-line bg-elevated">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 px-4 py-3">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-sm text-ink2 hover:bg-subtle"
           >
             <ArrowLeft className="h-4 w-4" />
             Dashboard
           </Link>
-          <FileText className="h-5 w-5 text-slate-500" />
+          <FileText className="h-5 w-5 text-muted" />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold text-slate-900">
+            <h1 className="truncate text-sm font-semibold text-ink">
               {document.original_filename}
             </h1>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-muted">
               {document.extension.toUpperCase()}
               {pageCount !== null ? ` · ${pageCount} pages` : ''}
               {` · ${data.chunks.length} indexed section${data.chunks.length === 1 ? '' : 's'}`}
@@ -314,8 +314,8 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
         )}
 
         {document.extension === 'pdf' && (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2.5 text-xs text-slate-600">
+          <div className="overflow-hidden rounded-2xl border border-line bg-elevated shadow-sm">
+            <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 text-xs text-ink2">
               {effectivePage !== null ? (
                 <LocationBadge>Page {effectivePage}</LocationBadge>
               ) : (
@@ -326,22 +326,22 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
             <iframe
               title={`PDF preview of ${document.original_filename}`}
               src={`${data.objectUrl}${pdfPageFragment(effectivePage)}`}
-              className="h-[75vh] w-full bg-slate-50"
+              className="h-[75vh] w-full bg-subtle"
             />
           </div>
         )}
 
         {document.extension === 'docx' && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="rounded-2xl border border-line bg-elevated p-4 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <LocationBadge>Section citation</LocationBadge>
               {(target.heading ?? activeChunk?.heading) && (
-                <span className="text-sm font-medium text-slate-900">
+                <span className="text-sm font-medium text-ink">
                   {target.heading ?? activeChunk?.heading}
                 </span>
               )}
             </div>
-            <p className="mb-4 text-xs text-slate-500">
+            <p className="mb-4 text-xs text-muted">
               DOCX files do not carry page numbers. This citation points to the extracted
               heading/section below.
             </p>
@@ -354,7 +354,7 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
             )}
 
             {visibleChunks.length === 0 ? (
-              <p className="rounded-lg bg-slate-50 px-3 py-4 text-sm text-slate-500">
+              <p className="rounded-lg bg-subtle px-3 py-4 text-sm text-muted">
                 No extracted sections are available yet. Open the original file above.
               </p>
             ) : (
@@ -367,19 +367,19 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
                       ref={isActive ? activeChunkRef : undefined}
                       className={`rounded-xl border p-3 ${
                         isActive
-                          ? 'border-slate-900 bg-slate-50'
-                          : 'border-slate-100 bg-white'
+                          ? 'border-accent bg-subtle'
+                          : 'border-line bg-elevated'
                       }`}
                     >
-                      <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted">
                         {chunk.heading && (
-                          <span className="font-semibold text-slate-700">{chunk.heading}</span>
+                          <span className="font-semibold text-ink2">{chunk.heading}</span>
                         )}
                         {chunk.section_path && <span>{chunk.section_path}</span>}
                         {paragraphLabel(chunk) && <span>{paragraphLabel(chunk)}</span>}
                         <span>Section {chunk.chunk_index + 1}</span>
                       </div>
-                      <p className="whitespace-pre-wrap text-sm text-slate-700">
+                      <p className="whitespace-pre-wrap text-sm text-ink2">
                         {chunk.preview}
                       </p>
                     </li>
@@ -391,16 +391,16 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
         )}
 
         {document.extension === 'txt' && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="rounded-2xl border border-line bg-elevated p-4 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <LocationBadge>Text citation</LocationBadge>
               {activeChunk && paragraphLabel(activeChunk) && (
-                <span className="text-sm font-medium text-slate-900">
+                <span className="text-sm font-medium text-ink">
                   {paragraphLabel(activeChunk)}
                 </span>
               )}
               {activeChunk && lineLabel(activeChunk, data.text) && (
-                <span className="text-sm text-slate-600">
+                <span className="text-sm text-ink2">
                   {lineLabel(activeChunk, data.text)}
                 </span>
               )}
@@ -414,8 +414,8 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
             )}
 
             {activeChunk ? (
-              <div className="mb-4 rounded-xl border border-slate-900 bg-slate-50 p-3">
-                <p className="whitespace-pre-wrap text-sm text-slate-700">
+              <div className="mb-4 rounded-xl border border-accent bg-subtle p-3">
+                <p className="whitespace-pre-wrap text-sm text-ink2">
                   {data.text &&
                   activeChunk.char_start !== null &&
                   activeChunk.char_end !== null
@@ -427,18 +427,18 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
                 </p>
               </div>
             ) : (
-              <p className="mb-4 rounded-lg bg-slate-50 px-3 py-4 text-sm text-slate-500">
+              <p className="mb-4 rounded-lg bg-subtle px-3 py-4 text-sm text-muted">
                 No extracted passage is available yet. Open the original file above.
               </p>
             )}
 
             {data.text !== null && (
-              <details className="rounded-lg border border-slate-100">
-                <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-slate-700">
+              <details className="rounded-lg border border-line">
+                <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-ink2">
                   Show full document text
                 </summary>
-                <div className="max-h-[60vh] overflow-auto border-t border-slate-100 p-3">
-                  <pre className="whitespace-pre-wrap break-words font-sans text-sm text-slate-700">
+                <div className="max-h-[60vh] overflow-auto border-t border-line p-3">
+                  <pre className="whitespace-pre-wrap break-words font-sans text-sm text-ink2">
                     {activeChunk &&
                     activeChunk.char_start !== null &&
                     activeChunk.char_end !== null &&
@@ -448,7 +448,7 @@ export function DocumentViewer({ documentId, target }: DocumentViewerProps) {
                           0,
                           clampOffset(activeChunk.char_start, data.text.length),
                         )}
-                        <mark className="rounded bg-amber-200 px-0.5 text-slate-900">
+                        <mark className="rounded bg-amber-200 px-0.5 text-ink">
                           {data.text.slice(
                             clampOffset(activeChunk.char_start, data.text.length),
                             clampOffset(activeChunk.char_end, data.text.length),

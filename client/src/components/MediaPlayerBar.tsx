@@ -38,7 +38,7 @@ export function MediaPlayerBar() {
     <div
       role="region"
       aria-label="Media player"
-      className="fixed inset-x-0 bottom-0 z-50 border-t border-white/10 bg-slate-900/90 text-white shadow-2xl backdrop-blur-md"
+      className="fixed inset-x-0 bottom-0 z-50 border-t border-white/[0.08] bg-neutral-950/90 text-white shadow-2xl backdrop-blur-md"
     >
       <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-6">
         {/* Track title + platform */}
@@ -48,7 +48,7 @@ export function MediaPlayerBar() {
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-medium">{activeMedia.title}</p>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-muted">
               {isYouTube ? 'YouTube' : 'Spotify'}
               {canEmbed ? ' · embedded player' : ' · opens externally'}
             </p>
@@ -58,7 +58,7 @@ export function MediaPlayerBar() {
               {[0, 1, 2].map((i) => (
                 <span
                   key={i}
-                  className="w-0.5 animate-pulse rounded bg-indigo-400"
+                  className="w-0.5 animate-pulse rounded bg-accent"
                   style={{ height: `${7 + i * 3}px`, animationDelay: `${i * 0.18}s` }}
                 />
               ))}

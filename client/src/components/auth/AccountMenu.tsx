@@ -103,7 +103,7 @@ export function AccountMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Account menu"
-        className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-muted transition-colors hover:bg-subtle hover:text-ink2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+        className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-muted transition-colors hover:bg-subtle hover:text-ink2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-subtle text-[11px] font-semibold text-ink2">
           {profile?.avatar_url ? (
@@ -134,7 +134,7 @@ export function AccountMenu() {
                 className={cn(
                   'mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium',
                   profile?.provider === 'google'
-                    ? 'bg-blue-50 text-blue-700'
+                    ? 'bg-accentsoft text-accent'
                     : 'bg-subtle text-ink2',
                 )}
               >

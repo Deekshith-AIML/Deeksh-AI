@@ -16,7 +16,7 @@ interface KanbanColumnProps {
   title: string;
   status: TaskStatus;
   tasks: Task[];
-  /** Tailwind background class for the header accent dot, e.g. `bg-blue-500`. */
+  /** Tailwind background class for the header accent dot, e.g. `bg-amber-500`. */
   accentColor: string;
 }
 

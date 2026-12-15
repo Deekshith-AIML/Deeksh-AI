@@ -318,6 +318,163 @@ export async function appendSystemNote(
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Smart auto-generated thread titles (ChatGPT/Gemini-style)
+// ---------------------------------------------------------------------------
+
+const TITLE_STOPWORDS = new Set([
+  'a', 'an', 'the', 'please', 'plz', 'can', 'could', 'you', 'i', 'me', 'my',
+  'we', 'our', 'to', 'of', 'is', 'are', 'was', 'were', 'be', 'been', 'what',
+  'how', 'when', 'why', 'who', 'do', 'does', 'did', 'there', 'in', 'on', 'for',
+  'and', 'or', 'it', 'this', 'that', 'about', 'with', 'from', 'before', 'after',
+  'will', 'would', 'should', 'just', 'really', 'very',
+]);
+
+const TITLE_FILLER_PREFIX_RE =
+  /^(hi|hello|hey|namaste|yo|please|plz|can you|could you|can u|help me|i want to|i need to|i would like to|i wanna|tell me|show me|give me|what is|what's|how do i|how to|when is)(?:[\s,:;-]+|$)/i;
+
+/**
+ * Heuristic fallback title (offline/timeout path): strip slash-command
+ * prefixes and conversational filler, drop stopwords, keep the first
+ * 4–5 substantive words, title-case them. Pure — unit-testable.
+ */
+export function heuristicThreadTitle(message: string): string {
+  let text = message.trim().replace(/^\/\w+\s+/, '');
+  let prev = '';
+  while (prev !== text) {
+    prev = text;
+    text = text.replace(TITLE_FILLER_PREFIX_RE, '').trim();
+  }
+  const words = text
+    .replace(/[?!.]+$/g, '')
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .filter((w) => w.length > 0 && !TITLE_STOPWORDS.has(w.toLowerCase()));
+  const picked = words.slice(0, 5);
+  if (picked.length === 0) return 'New Conversation';
+  return picked
+    .map((w) => {
+      if (w.length > 1 && w === w.toUpperCase()) return w; // keep acronyms (GATE, PDF)
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    })
+    .join(' ')
+    .slice(0, 48)
+    .trim() || 'New Conversation';
+}
+
+/** Disambiguate a title already used by another of the user's threads. */
+export async function uniqueThreadTitle(
+  client: SupabaseClient,
+  userId: string,
+  baseTitle: string,
+  excludeThreadId: string,
+): Promise<string> {
+  const { data } = await client
+    .from('chat_threads')
+    .select('title')
+    .eq('user_id', userId)
+    .neq('id', excludeThreadId);
+  const taken = new Set(
+    (Array.isArray(data) ? data : []).map((r) =>
+      String((r as { title?: unknown }).title ?? '').trim().toLowerCase(),
+    ),
+  );
+  if (!taken.has(baseTitle.trim().toLowerCase())) return baseTitle;
+  for (let n = 2; n < 100; n += 1) {
+    const candidate = `${baseTitle} · ${n}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return baseTitle;
+}
+
+const TITLE_LLM_TIMEOUT_MS = 2_500;
+
+function sanitizeLlmTitle(raw: string): string | null {
+  const cleaned = raw
+    .replace(/^["'`*]+|["'`*]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  if (!cleaned) return null;
+  const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+  if (wordCount < 1 || wordCount > 6) return null;
+  return cleaned;
+}
+
+/**
+ * Generate (LLM-first, heuristic fallback), uniquify, and persist a
+ * crisp 3–5 word title for a thread whose title is still the default.
+ * The LLM call races a short timeout — on timeout/offline the heuristic
+ * title is used, so chat latency is never held hostage. Returns the
+ * persisted title, or null when the thread is missing/not owned.
+ * Never throws.
+ */
+export async function generateSmartThreadTitle(
+  client: SupabaseClient,
+  userId: string,
+  threadId: string,
+  userMessage: string,
+  assistantReply: string,
+  options?: { geminiApiKey?: string | null; timeoutMs?: number },
+): Promise<string | null> {
+  try {
+    const thread = await getThread(client, userId, threadId).catch(() => null);
+    if (!thread) return null;
+
+    let base: string | null = null;
+    try {
+      const call = createCompletionWithFallback(
+        {
+          model: '',
+          temperature: 0.2,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You generate a short conversation title of 3-5 words summarizing the topic, like ChatGPT thread titles (e.g. "Jan 6 Exam Preparation", "Resume PDF Summary"). Return ONLY the title text — no quotes, no punctuation at the end.',
+            },
+            {
+              role: 'user',
+              content: `User: ${userMessage.slice(0, 500)}\nAssistant: ${assistantReply.slice(0, 500)}`,
+            },
+          ],
+        } as Parameters<typeof createCompletionWithFallback>[0],
+        { geminiApiKey: options?.geminiApiKey ?? null },
+      );
+      call.catch(() => undefined); // swallow late rejections after timeout wins
+      const raced = await Promise.race([
+        call,
+        new Promise<null>((resolve) =>
+          setTimeout(() => resolve(null), options?.timeoutMs ?? TITLE_LLM_TIMEOUT_MS),
+        ),
+      ]);
+      const raw = raced?.choices?.[0]?.message?.content ?? '';
+      base = sanitizeLlmTitle(raw);
+    } catch {
+      base = null;
+    }
+    if (!base) base = heuristicThreadTitle(userMessage);
+
+    const title = await uniqueThreadTitle(client, userId, base, threadId);
+    const { error } = await client
+      .from('chat_threads')
+      .update({ title, updated_at: nowIso() })
+      .eq('id', threadId)
+      .eq('user_id', userId);
+    if (error) {
+      console.warn('[context.title] persist failed (non-fatal):', error.message);
+      return null;
+    }
+    return title;
+  } catch (err) {
+    console.warn(
+      '[context.title] generation skipped (non-fatal):',
+      err instanceof Error ? err.message : err,
+    );
+    return null;
+  }
+}
+
 /**
  * Build the LLM context for a thread: the rolling summary (system
  * context) plus the last RECENT_MESSAGE_LIMIT messages in chronological

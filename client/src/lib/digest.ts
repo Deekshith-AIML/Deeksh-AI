@@ -6,7 +6,7 @@
  * zero API/LLM calls — and downloaded as a .md file by DailyBriefingBar.
  */
 
-import type { Reminder, Task } from '@/types';
+import type { Memory, Reminder, Task } from '@/types';
 import { remindersByTask, isOverdue, isHighPriorityOpen } from './taskFilters';
 
 function formatDateLabel(d: Date): string {
@@ -20,6 +20,27 @@ function isSameLocalDay(a: Date, b: Date): boolean {
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate()
   );
+}
+
+/**
+ * Order memories for the Remembered context section (mirrors the server
+ * `/digest` handler): pinned first, then deadlines, then most recently
+ * updated; capped at 8.
+ */
+export function selectDigestMemories(
+  memories: Array<Pick<Memory, 'content' | 'category' | 'pinned' | 'updated_at'>>,
+): Array<Pick<Memory, 'content' | 'category' | 'pinned'>> {
+  return [...memories]
+    .sort((a, b) => {
+      const pinDiff = Number(b.pinned === true) - Number(a.pinned === true);
+      if (pinDiff !== 0) return pinDiff;
+      const aDeadline = a.category === 'deadline' ? 0 : 1;
+      const bDeadline = b.category === 'deadline' ? 0 : 1;
+      if (aDeadline !== bDeadline) return aDeadline - bDeadline;
+      return String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''));
+    })
+    .slice(0, 8)
+    .map((m) => ({ content: m.content, category: m.category, pinned: m.pinned === true }));
 }
 
 /** Filename for a digest export on `now`'s date (local). */
@@ -36,6 +57,7 @@ export function buildDigestMarkdown(
   tasks: Task[],
   reminders: Reminder[],
   now: Date = new Date(),
+  memories: Array<Pick<Memory, 'content' | 'category' | 'pinned'>> = [],
 ): string {
   const byTask = remindersByTask(reminders);
 
@@ -68,5 +90,10 @@ export function buildDigestMarkdown(
     ),
     '',
     section('High priority', highPriority.map((t) => `- [ ] ${t.title}`)),
+    '',
+    section(
+      'Remembered context',
+      memories.map((m) => `- ${m.pinned ? '📌 ' : ''}[${m.category}] ${m.content}`),
+    ),
   ].join('\n');
 }
