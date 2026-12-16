@@ -3,8 +3,8 @@
  * ----------------------------------------------
  * "Incoming Call from DEEKSH AI" overlay — mobile-call-style alert that
  * rings when a reminder becomes due. Zero-cost, zero-setup:
- *   - ringtone: Web Audio dual-tone (440+480 Hz) bursts, no audio files,
- *     fully try/catch-guarded against autoplay policies;
+ *   - ringtone: user's chosen preset/custom track via
+ *     `@/utils/ringtonePlayer` (`startRingtone()`), fully guarded;
  *   - spoken voice: existing `window.speechSynthesis` wrapper
  *     (`@/lib/speech`) reads "Hi! Reminder from DEEKSH AI: <title>.";
  *   - actions: Answer & Speak / Snooze 5m / Dismiss (ack persisted by
@@ -23,6 +23,13 @@ import { format } from 'date-fns';
 import { Phone, PhoneOff, Clock3, X } from 'lucide-react';
 import { useReminderCallAlert } from '@/hooks/useReminderCallAlert';
 import { speakText, stopSpeaking } from '@/lib/speech';
+import {
+  RINGTONE_OPTIONS,
+  getCustomRingtoneName,
+  resolveActiveRingtone,
+  startRingtone,
+  type RingtoneHandle,
+} from '@/utils/ringtonePlayer';
 import { LogoMark } from '@/components/LogoMark';
 import type { Reminder } from '@/types';
 
@@ -46,25 +53,6 @@ function formatTimer(totalSeconds: number): string {
   return `${mm}:${ss}`;
 }
 
-/** Gentle dual-tone ring burst (440+480 Hz), scheduled with envelopes. */
-function playRingBurst(ctx: AudioContext): void {
-  const t = ctx.currentTime;
-  for (const freq of [440, 480]) {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.1, t + 0.05);
-    gain.gain.setValueAtTime(0.1, t + 1.3);
-    gain.gain.linearRampToValueAtTime(0, t + 1.7);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + 1.8);
-  }
-}
-
 export function IncomingCallModal(props: IncomingCallModalProps) {
   const controlled = props.reminder !== undefined;
   const watcher = useReminderCallAlert();
@@ -75,6 +63,17 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
   const [hiddenLocally, setHiddenLocally] = useState(false);
   const reminderId = reminder?.id ?? null;
   const spokenRef = useRef(false);
+  const ringtoneRef = useRef<RingtoneHandle | null>(null);
+
+  /** Stop the ringtone right now (Answer/Snooze/Dismiss/unmount). */
+  const stopRinging = () => {
+    try {
+      ringtoneRef.current?.stop();
+    } catch {
+      // Already stopped.
+    }
+    ringtoneRef.current = null;
+  };
 
   // Reset per-call UI whenever a different reminder starts ringing.
   useEffect(() => {
@@ -84,53 +83,17 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
     spokenRef.current = false;
   }, [reminderId]);
 
-  // Ringtone while ringing. Every browser-API touch is guarded: autoplay
-  // policies (suspended context) and missing AudioContext (jsdom/SSR)
-  // must never throw.
+  // Chosen ringtone while ringing (preset synth or custom looped track,
+  // via ringtonePlayer). Cleanup — including phase change to answered —
+  // stops it immediately.
   useEffect(() => {
     if (!reminder || phase !== 'ringing' || hiddenLocally) return;
-    let ctx: AudioContext | null = null;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    const burst = () => {
-      if (stopped || !ctx) return;
-      try {
-        playRingBurst(ctx);
-      } catch {
-        // Scheduling failed — the next burst tick still retries harmlessly.
-      }
-      timer = setTimeout(burst, 4000);
-    };
-
-    try {
-      const AC = window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return;
-      ctx = new AC();
-      try {
-        const resumed = ctx.resume?.() as unknown;
-        if (resumed && typeof (resumed as Promise<void>).catch === 'function') {
-          (resumed as Promise<void>).catch(() => {});
-        }
-      } catch {
-        // Still suspended — bursts schedule silently; answering stops them.
-      }
-      burst();
-    } catch {
-      return;
-    }
-
+    ringtoneRef.current = startRingtone();
     return () => {
-      stopped = true;
-      if (timer) clearTimeout(timer);
-      try {
-        void ctx?.close();
-      } catch {
-        // Already closed.
-      }
+      stopRinging();
     };
-  }, [reminder, phase, hiddenLocally]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reminderId, phase, hiddenLocally]);
 
   // Live call timer once answered.
   useEffect(() => {
@@ -145,7 +108,8 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
   if (!reminder || hiddenLocally) return null;
 
   const handleAnswer = () => {
-    setPhase('answered'); // ringtone effect cleans up on phase change
+    stopRinging();
+    setPhase('answered'); // ringtone effect cleanup is then a no-op
     if (!spokenRef.current) {
       spokenRef.current = true;
       speakText(`Hi! Reminder from DEEKSH AI: ${reminder.title}.`);
@@ -154,6 +118,7 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
   };
 
   const handleDismiss = () => {
+    stopRinging();
     stopSpeaking();
     if (!controlled) watcher.dismissReminder(reminder.id);
     if (props.onDismiss) props.onDismiss(reminder);
@@ -161,6 +126,7 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
   };
 
   const handleSnooze = () => {
+    stopRinging();
     stopSpeaking();
     if (!controlled) void watcher.snoozeReminder(reminder.id);
     if (props.onSnooze) props.onSnooze(reminder);
@@ -262,6 +228,12 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
         {phase === 'ringing' && (
           <p className="mt-4 text-center text-[11px] text-muted">
             Tap the green phone to hear your reminder spoken aloud.
+            <span className="mt-0.5 block">
+              Ringtone:{' '}
+              {resolveActiveRingtone() === 'custom'
+                ? (getCustomRingtoneName() ?? 'Custom Audio')
+                : (RINGTONE_OPTIONS.find((o) => o.id === resolveActiveRingtone())?.label ?? 'Classic Dual-Tone')}
+            </span>
           </p>
         )}
       </div>

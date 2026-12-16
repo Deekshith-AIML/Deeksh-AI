@@ -33,6 +33,19 @@ import {
   triggerTestCallAlert,
 } from '@/hooks/useReminderCallAlert';
 import { useReminderStore } from '@/store/useReminderStore';
+import {
+  CUSTOM_RINGTONE_KEY,
+  RINGTONE_CHOICE_KEY,
+  getCustomRingtoneDataUrl,
+  getStoredRingtoneChoice,
+  hasCustomRingtone,
+  removeCustomRingtone,
+  resolveActiveRingtone,
+  saveCustomRingtone,
+  setRingtoneChoice,
+  startRingtone,
+  validateCustomRingtoneFile,
+} from '@/utils/ringtonePlayer';
 import type { Reminder } from '@/types';
 
 // ---------------------------------------------------------------------------
@@ -93,6 +106,20 @@ class FakeNotification {
   }
 }
 
+const audioElementInstances: FakeAudio[] = [];
+
+class FakeAudio {
+  static playImpl: () => Promise<void> = async () => undefined;
+  loop = false;
+  currentTime = 0;
+  play = vi.fn(() => FakeAudio.playImpl());
+  pause = vi.fn();
+  addEventListener = vi.fn();
+  constructor(public src: string) {
+    audioElementInstances.push(this);
+  }
+}
+
 function installBrowserFakes(): void {
   Object.defineProperty(window, 'speechSynthesis', {
     configurable: true,
@@ -109,6 +136,10 @@ function installBrowserFakes(): void {
   (window as unknown as Record<string, unknown>).AudioContext = FakeAudioContext;
   (window as unknown as Record<string, unknown>).Notification = FakeNotification;
   (globalThis as unknown as Record<string, unknown>).Notification = FakeNotification;
+  (window as unknown as Record<string, unknown>).Audio = FakeAudio;
+  (globalThis as unknown as Record<string, unknown>).Audio = FakeAudio;
+  FakeAudio.playImpl = async () => undefined;
+  audioElementInstances.length = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -338,6 +369,190 @@ describe('Test Call preview + Reminders header', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enable Alerts' }));
     await waitFor(() => expect(FakeNotification.requestPermission).toHaveBeenCalled());
     expect(await screen.findByText('Alerts Enabled')).toBeInTheDocument();
+  });
+});
+
+function fakeAudioFile(name = 'humko.mp3', bytes = 2048): File {
+  return new File([new Uint8Array(bytes)], name, { type: 'audio/mpeg' });
+}
+
+describe('ringtonePlayer — presets', () => {
+  it('persists the selected preset in deeksh_ringtone_choice', () => {
+    expect(getStoredRingtoneChoice()).toBe('classic');
+    setRingtoneChoice('marimba');
+    expect(window.localStorage.getItem(RINGTONE_CHOICE_KEY)).toBe('marimba');
+    expect(getStoredRingtoneChoice()).toBe('marimba');
+    setRingtoneChoice('pulse');
+    expect(getStoredRingtoneChoice()).toBe('pulse');
+  });
+
+  it('synthesizes each preset via AudioContext and stops cleanly', () => {
+    for (const preset of ['classic', 'marimba', 'pulse'] as const) {
+      const before = audioInstances.length;
+      const handle = startRingtone({ choice: preset });
+      expect(audioInstances.length).toBe(before + 1);
+      const ctx = audioInstances[audioInstances.length - 1]!;
+      expect(ctx.createOscillator).toHaveBeenCalled();
+      handle.stop();
+      expect(ctx.close).toHaveBeenCalledTimes(1);
+      handle.stop(); // idempotent
+      expect(ctx.close).toHaveBeenCalledTimes(1);
+    }
+  });
+});
+
+describe('ringtonePlayer — custom upload', () => {
+  it('validates type and the 2 MB size limit with friendly messages', () => {
+    expect(validateCustomRingtoneFile({ name: 'a.mp3', size: 1024, type: 'audio/mpeg' })).toBeNull();
+    expect(validateCustomRingtoneFile({ name: 'a.txt', size: 1024, type: 'text/plain' })).toMatch(/audio file/);
+    expect(
+      validateCustomRingtoneFile({ name: 'big.mp3', size: 3 * 1024 * 1024, type: 'audio/mpeg' }),
+    ).toMatch(/under 2 MB/);
+  });
+
+  it('stores the uploaded track as a Data URL and selects custom', async () => {
+    const result = await saveCustomRingtone(fakeAudioFile('humko_sirf_tumse.mp3'));
+    expect(result.ok).toBe(true);
+    const stored = window.localStorage.getItem(CUSTOM_RINGTONE_KEY) ?? '';
+    expect(stored.startsWith('data:audio/mpeg;base64,')).toBe(true);
+    expect(getCustomRingtoneDataUrl()).toBe(stored);
+    expect(hasCustomRingtone()).toBe(true);
+    expect(getStoredRingtoneChoice()).toBe('custom');
+    expect(resolveActiveRingtone()).toBe('custom');
+  });
+
+  it('rejects oversize files without touching storage', async () => {
+    const big = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.ogg', { type: 'audio/ogg' });
+    const result = await saveCustomRingtone(big);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/under 2 MB/);
+    expect(getCustomRingtoneDataUrl()).toBeNull();
+  });
+
+  it('plays the custom track looped via Audio, with no synth context', async () => {
+    await saveCustomRingtone(fakeAudioFile());
+    const ctxBefore = audioInstances.length;
+
+    const handle = startRingtone();
+    expect(audioElementInstances.length).toBe(1);
+    const el = audioElementInstances[0]!;
+    expect(el.src).toBe(getCustomRingtoneDataUrl());
+    expect(el.loop).toBe(true);
+    expect(el.play).toHaveBeenCalledTimes(1);
+    expect(audioInstances.length).toBe(ctxBefore); // no synth fallback needed
+
+    handle.stop();
+    expect(el.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the classic synth when custom playback rejects', async () => {
+    await saveCustomRingtone(fakeAudioFile());
+    FakeAudio.playImpl = async () => {
+      throw new Error('decode failed');
+    };
+    const ctxBefore = audioInstances.length;
+
+    const handle = startRingtone();
+    await waitFor(() => expect(audioInstances.length).toBe(ctxBefore + 1));
+    expect(audioInstances[audioInstances.length - 1]!.createOscillator).toHaveBeenCalled();
+
+    handle.stop();
+    expect(audioInstances[audioInstances.length - 1]!.close).toHaveBeenCalled();
+  });
+
+  it('removeCustomRingtone clears storage and resets choice to classic', async () => {
+    await saveCustomRingtone(fakeAudioFile());
+    expect(getStoredRingtoneChoice()).toBe('custom');
+
+    removeCustomRingtone();
+    expect(getCustomRingtoneDataUrl()).toBeNull();
+    expect(hasCustomRingtone()).toBe(false);
+    expect(getStoredRingtoneChoice()).toBe('classic');
+    expect(resolveActiveRingtone()).toBe('classic');
+  });
+});
+
+describe('IncomingCallModal — chosen ringtone plays and stops', () => {
+  it('rings with the custom track and stops it on Answer', async () => {
+    await saveCustomRingtone(fakeAudioFile());
+    seedDue();
+    render(<IncomingCallModal />);
+
+    await screen.findByRole('dialog');
+    expect(audioElementInstances.length).toBe(1);
+    const el = audioElementInstances[0]!;
+    expect(el.loop).toBe(true);
+    expect(el.play).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Answer & Speak' }));
+    expect(el.pause).toHaveBeenCalled();
+  });
+
+  it('stops the custom track on Dismiss', async () => {
+    await saveCustomRingtone(fakeAudioFile());
+    seedDue();
+    render(<IncomingCallModal />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(audioElementInstances[0]!.pause).toHaveBeenCalled();
+  });
+
+  it('uses the stored Marimba preset for incoming calls', async () => {
+    setRingtoneChoice('marimba');
+    seedDue();
+    render(<IncomingCallModal />);
+
+    await screen.findByRole('dialog');
+    expect(audioInstances.length).toBe(1);
+    expect(audioElementInstances.length).toBe(0);
+    expect(screen.getByText(/Soft Marimba Chime/)).toBeInTheDocument();
+  });
+});
+
+describe('Reminders header — Ringtone selector', () => {
+  it('preset change persists + previews; upload stores custom; remove resets', async () => {
+    const { container } = render(<ReminderPanel />);
+
+    const select = await screen.findByLabelText('Ringtone') as HTMLSelectElement;
+    expect(select.value).toBe('classic');
+    // Custom option disabled until a track is uploaded.
+    expect((select.querySelector('option[value="custom"]') as HTMLOptionElement).disabled).toBe(true);
+
+    const ctxBefore = audioInstances.length;
+    fireEvent.change(select, { target: { value: 'marimba' } });
+    expect(window.localStorage.getItem(RINGTONE_CHOICE_KEY)).toBe('marimba');
+    expect(audioInstances.length).toBeGreaterThan(ctxBefore); // 2s preview started
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    expect(fileInput!.accept).toBe('audio/*');
+    fireEvent.change(fileInput!, { target: { files: [fakeAudioFile('humko_sirf_tumse.mp3')] } });
+
+    await waitFor(() =>
+      expect(window.localStorage.getItem(CUSTOM_RINGTONE_KEY) ?? '').toContain('data:audio/mpeg'),
+    );
+    await waitFor(() => expect(select.value).toBe('custom'));
+    expect(audioElementInstances.length).toBeGreaterThan(0); // custom preview played
+    expect(screen.getByRole('button', { name: 'Remove Custom' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Custom' }));
+    expect(getCustomRingtoneDataUrl()).toBeNull();
+    expect(getStoredRingtoneChoice()).toBe('classic');
+    await waitFor(() => expect(select.value).toBe('classic'));
+    expect(screen.queryByRole('button', { name: 'Remove Custom' })).not.toBeInTheDocument();
+  });
+
+  it('shows a friendly error for an oversize upload and stores nothing', async () => {
+    const { container } = render(<ReminderPanel />);
+    await screen.findByLabelText('Ringtone');
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const big = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.mp3', { type: 'audio/mpeg' });
+    fireEvent.change(fileInput, { target: { files: [big] } });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/under 2 MB/);
+    expect(getCustomRingtoneDataUrl()).toBeNull();
   });
 });
 

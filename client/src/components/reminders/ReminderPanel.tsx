@@ -24,14 +24,25 @@
 
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { format } from 'date-fns';
-import { Bell, BellRing, Loader2, AlertCircle, XCircle, CheckCircle2, Pencil, Phone, Trash2 } from 'lucide-react';
+import { Bell, BellRing, Loader2, AlertCircle, XCircle, CheckCircle2, Music, Pencil, Phone, Trash2, Upload } from 'lucide-react';
 import { useReminderStore } from '@/store/useReminderStore';
 import {
   requestNotificationPermission,
   triggerTestCallAlert,
 } from '@/hooks/useReminderCallAlert';
+import {
+  getCustomRingtoneName,
+  getStoredRingtoneChoice,
+  hasCustomRingtone,
+  previewRingtone,
+  removeCustomRingtone,
+  saveCustomRingtone,
+  setRingtoneChoice,
+  type RingtoneHandle,
+  type RingtoneId,
+} from '@/utils/ringtonePlayer';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import type { Reminder, ReminderStatus } from '@/types';
@@ -112,6 +123,119 @@ function NotificationAlertsButton() {
       )}
       <span className="hidden sm:inline">{granted ? 'Alerts Enabled' : 'Enable Alerts'}</span>
     </Button>
+  );
+}
+
+/**
+ * Ringtone control: preset selector (Classic / Marimba / Pulse /
+ * Custom Audio), custom-audio upload (≤ 2 MB, stored locally) and
+ * one-click remove. Changing or uploading plays a 2-second preview;
+ * the chosen ringtone is what incoming/test calls ring with.
+ */
+function RingtoneSelector() {
+  const [hasCustom, setHasCustom] = useState<boolean>(() => hasCustomRingtone());
+  const [customName, setCustomName] = useState<string | null>(() => getCustomRingtoneName());
+  const [choice, setChoice] = useState<RingtoneId>(() => {
+    const stored = getStoredRingtoneChoice();
+    return stored === 'custom' && !hasCustomRingtone() ? 'classic' : stored;
+  });
+  const [error, setError] = useState<string | null>(null);
+  const previewRef = useRef<RingtoneHandle | null>(null);
+
+  useEffect(() => () => previewRef.current?.stop(), []);
+
+  const playPreview = (id: RingtoneId) => {
+    previewRef.current?.stop();
+    previewRef.current = previewRingtone(id, 2000);
+  };
+
+  const handleSelect = (e: ChangeEvent<HTMLSelectElement>) => {
+    const id = e.target.value as RingtoneId;
+    setChoice(id);
+    setRingtoneChoice(id);
+    setError(null);
+    playPreview(id);
+  };
+
+  const handleFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const result = await saveCustomRingtone(file);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setError(null);
+    setHasCustom(true);
+    setCustomName(result.name);
+    setChoice('custom');
+    playPreview('custom');
+  };
+
+  const handleRemoveCustom = () => {
+    removeCustomRingtone();
+    setHasCustom(false);
+    setCustomName(null);
+    setChoice('classic');
+    setError(null);
+    playPreview('classic');
+  };
+
+  return (
+    <>
+      <span className="inline-flex items-center gap-1.5">
+        <Music className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+        <label className="sr-only" htmlFor="deeksh-ringtone-select">
+          Ringtone
+        </label>
+        <select
+          id="deeksh-ringtone-select"
+          aria-label="Ringtone"
+          value={choice}
+          onChange={handleSelect}
+          className="h-7 rounded-md border border-line bg-subtle px-1 text-[11px] text-ink2 hover:bg-elevated focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        >
+          <option value="classic">Classic</option>
+          <option value="marimba">Marimba</option>
+          <option value="pulse">Pulse</option>
+          <option value="custom" disabled={!hasCustom}>
+            Custom Audio
+          </option>
+        </select>
+        <label
+          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-ink2 transition-colors hover:bg-subtle hover:text-ink"
+          title="Upload your own ringtone (.mp3, .wav or .ogg, up to 2 MB)"
+        >
+          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">Upload .mp3</span>
+          <input
+            type="file"
+            accept="audio/*"
+            aria-label="Upload .mp3"
+            className="sr-only"
+            onChange={(e) => void handleFile(e)}
+          />
+        </label>
+        {hasCustom && (
+          <button
+            type="button"
+            onClick={handleRemoveCustom}
+            aria-label="Remove Custom"
+            title={customName ? `Remove custom ringtone (${customName})` : 'Remove custom ringtone'}
+            className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-red-500 transition-colors hover:bg-red-500/10"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Remove Custom</span>
+          </button>
+        )}
+      </span>
+      {error && (
+        <span role="alert" className="w-full basis-full text-right text-[10px] text-red-500">
+          {error}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -396,7 +520,8 @@ export function ReminderPanel() {
         <span className="hidden text-[10px] font-medium text-muted lg:inline">
           scheduled notifications — not due dates
         </span>
-        <span className="ml-auto flex items-center gap-1.5">
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          <RingtoneSelector />
           <Button
             type="button"
             size="sm"
