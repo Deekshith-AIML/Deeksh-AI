@@ -17,15 +17,62 @@ import { useEffect, useState } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { MessageSquare, Search, Trash2 } from 'lucide-react';
 import { useChatStore } from '@/store/useChatStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { cn } from '@/lib/utils';
 
-export function SidebarThreadList() {
+/**
+ * Sync the `?c=<threadId>` URL param (replaceState, no navigation):
+ * set on conversation selection, cleared by "+ New Chat" (page.tsx).
+ */
+export function syncConversationUrlParam(threadId: string | null): void {
+  try {
+    const url = new URL(window.location.href);
+    if (threadId) url.searchParams.set('c', threadId);
+    else url.searchParams.delete('c');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // Non-browser environment — URL sync is best-effort only.
+  }
+}
+
+export interface SidebarThreadListProps {
+  /**
+   * Conversation-selection callback supplied by the dashboard (page.tsx).
+   * The list always switches the workspace to Chat + syncs `?c=` itself
+   * first, so selection works even when mounted standalone.
+   */
+  onSelectConversation?: (threadId: string) => void;
+}
+
+export function SidebarThreadList({ onSelectConversation }: SidebarThreadListProps = {}) {
   const threads = useChatStore((state) => state.threads);
   const threadId = useChatStore((state) => state.threadId);
   const loadThreads = useChatStore((state) => state.loadThreads);
   const switchThread = useChatStore((state) => state.switchThread);
   const deleteThread = useChatStore((state) => state.deleteThread);
+  const setTab = useWorkspaceStore((state) => state.setTab);
   const [filter, setFilter] = useState('');
+
+  /**
+   * Selecting a conversation ALWAYS lands on the Chat view — from Tasks,
+   * Reminders, Notes & Docs or Memory too — then loads the thread and
+   * syncs `?c=<id>`. (Previously only the thread switched underneath,
+   * leaving the dashboard stuck on whatever tab was active.)
+   *
+   * With a dashboard callback we delegate entirely: page.tsx awaits the
+   * thread load BEFORE flipping the tab, so the remounting ChatContainer
+   * hydration cannot overwrite the freshly switched conversation.
+   * Standalone (no callback) we set the tab ourselves.
+   */
+  const handleSelectConversation = (id: string) => {
+    if (onSelectConversation) {
+      onSelectConversation(id);
+      return;
+    }
+    setTab('chat');
+    syncConversationUrlParam(id);
+    void switchThread(id);
+  };
 
   useEffect(() => {
     void loadThreads();
@@ -73,14 +120,19 @@ export function SidebarThreadList() {
               <div
                 key={thread.id}
                 role="listitem"
+                onClick={(e) => {
+                  // Row-padding clicks (outside the inner button) select too;
+                  // inner-button clicks handle themselves without bubbling.
+                  if (e.target === e.currentTarget) handleSelectConversation(thread.id);
+                }}
                 className={cn(
-                  'group flex items-start gap-1 rounded-lg px-1 py-0.5',
+                  'group flex cursor-pointer items-start gap-1 rounded-lg px-1 py-0.5',
                   active && 'bg-accentsoft',
                 )}
               >
                 <button
                   type="button"
-                  onClick={() => void switchThread(thread.id)}
+                  onClick={() => handleSelectConversation(thread.id)}
                   aria-current={active ? 'true' : undefined}
                   className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left hover:bg-subtle"
                 >
@@ -92,7 +144,11 @@ export function SidebarThreadList() {
                 <button
                   type="button"
                   aria-label={`Delete chat "${label}"`}
-                  onClick={() => void deleteThread(thread.id)}
+                  onClick={(e) => {
+                    // Deleting must never select/switch views.
+                    e.stopPropagation();
+                    void deleteThread(thread.id);
+                  }}
                   className="mt-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted opacity-0 transition-opacity hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

@@ -40,7 +40,7 @@ import LogoMark from '@/components/LogoMark';
 import ThemeSwitcher from '@/components/ThemeSwitcher';
 import VoiceReplyToggle from '@/components/VoiceReplyToggle';
 import WorkspaceTabs from '@/components/WorkspaceTabs';
-import SidebarThreadList from '@/components/SidebarThreadList';
+import SidebarThreadList, { syncConversationUrlParam } from '@/components/SidebarThreadList';
 import ApiKeySettings from '@/components/ApiKeySettings';
 import LandingPage from '@/components/LandingPage';
 import { buildDigestMarkdown, digestFileName, selectDigestMemories } from '@/lib/digest';
@@ -97,6 +97,7 @@ function downloadMarkdown(markdown: string, filename: string): void {
 function Dashboard() {
   const setPaletteOpen = useChatStore((state) => state.setPaletteOpen);
   const startNewThread = useChatStore((state) => state.startNewThread);
+  const switchThread = useChatStore((state) => state.switchThread);
   const messages = useChatStore((state) => state.messages);
   const threads = useChatStore((state) => state.threads);
   const threadId = useChatStore((state) => state.threadId);
@@ -108,9 +109,25 @@ function Dashboard() {
   const reminders = useReminderStore((state) => state.reminders);
   const memories = useMemoryStore((state) => state.memories);
 
-  const handleNewChat = () => {
+  const handleNewChat = async () => {
+    // Load first, flip second: flipping to Chat mounts ChatContainer,
+    // whose hydration would otherwise race (and overwrite) the new
+    // empty thread with the previously persisted conversation.
+    await startNewThread();
     setTab('chat');
-    void startNewThread();
+    syncConversationUrlParam(null);
+  };
+
+  /**
+   * Conversation selection from the sidebar: load the thread, then land
+   * on Chat and sync `?c=<id>` — identical from every tab (tasks /
+   * reminders / notes / memory). Awaiting the load first prevents the
+   * remounting ChatContainer hydration from overwriting the switch.
+   */
+  const handleSelectConversation = async (id: string) => {
+    await switchThread(id);
+    setTab('chat');
+    syncConversationUrlParam(id);
   };
 
   const handleExportChat = () => {
@@ -175,7 +192,7 @@ function Dashboard() {
 
         {!sidebarCollapsed && (
           <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-            <SidebarThreadList />
+            <SidebarThreadList onSelectConversation={handleSelectConversation} />
           </div>
         )}
 
