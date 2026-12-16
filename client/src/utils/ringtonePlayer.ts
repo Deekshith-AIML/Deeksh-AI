@@ -7,11 +7,16 @@
  * zero cost) at a clearly audible gain (envelope `0.001 → 0.35 →
  * 0.001`, click-free): `classic` 440+480 Hz double-ring cadence,
  * `marimba` ascending C5→E5→G5→B5 chime, `pulse` 880 Hz triple-beep.
- * A user-uploaded track (`.mp3`/`.wav`/`.ogg`, ≤ 2 MB) is stored as a
- * Data URL in localStorage (`deeksh_custom_ringtone`) and played
- * looped at volume 0.85 via `Audio`; any playback failure falls back
- * automatically to the `classic` synth. The selected choice persists
- * in `deeksh_ringtone_choice`.
+ * A user-uploaded song (`.mp3`/`.wav`/`.ogg`/`.m4a`, ≤ 25 MB) is
+ * stored as a `Blob` in IndexedDB (`deeksh_ringtone_db` / `ringtones`
+ * / key `custom_song`) — localStorage's ~5 MB quota made Data URLs
+ * unusable for full songs. Playback creates an Object URL, plays it
+ * looped at volume 0.9, and revokes the URL in `stop()`. The choice
+ * (`'custom'`) and file name persist in localStorage
+ * (`deeksh_ringtone_choice`, `deeksh_custom_ringtone_name`); any
+ * playback failure — or no saved song — falls back to `classic`.
+ * (Legacy ≤2 MB Data URLs under `deeksh_custom_ringtone` still play
+ * when IndexedDB is unavailable.)
  *
  * Autoplay: a single shared `AudioContext` is resumed before every
  * ring and on the first user gesture (`pointerdown`/`keydown`/`click`
@@ -35,12 +40,17 @@ export const RINGTONE_OPTIONS: Array<{ id: RingtoneId; label: string }> = [
 export const CUSTOM_RINGTONE_KEY = 'deeksh_custom_ringtone';
 export const CUSTOM_RINGTONE_NAME_KEY = 'deeksh_custom_ringtone_name';
 export const RINGTONE_CHOICE_KEY = 'deeksh_ringtone_choice';
-export const MAX_CUSTOM_RINGTONE_BYTES = 2 * 1024 * 1024;
+export const MAX_CUSTOM_RINGTONE_BYTES = 25 * 1024 * 1024;
+/** Legacy localStorage Data-URL path (IndexedDB unavailable only). */
+export const LEGACY_MAX_CUSTOM_RINGTONE_BYTES = 2 * 1024 * 1024;
+export const RINGTONE_DB_NAME = 'deeksh_ringtone_db';
+export const RINGTONE_DB_STORE = 'ringtones';
+export const RINGTONE_DB_KEY = 'custom_song';
 export const DEFAULT_RINGTONE: Exclude<RingtoneId, 'custom'> = 'classic';
 /** Clearly audible (but click-free) synth peak gain. */
 export const RINGTONE_PEAK_GAIN = 0.35;
 /** Playback volume for user-uploaded custom tracks. */
-export const CUSTOM_RINGTONE_VOLUME = 0.85;
+export const CUSTOM_RINGTONE_VOLUME = 0.9;
 
 export interface RingtoneHandle {
   /** Stop playback immediately (idempotent). */
@@ -89,8 +99,14 @@ export function getCustomRingtoneDataUrl(): string | null {
   }
 }
 
+/**
+ * Synchronous existence probe: true when a legacy Data URL exists or a
+ * custom file name is recorded (the name is only ever written together
+ * with a successful IndexedDB save). For the authoritative async check
+ * use `hasCustomRingtoneAsync()` / `loadCustomSong()`.
+ */
 export function hasCustomRingtone(): boolean {
-  return getCustomRingtoneDataUrl() !== null;
+  return getCustomRingtoneDataUrl() !== null || getCustomRingtoneName() !== null;
 }
 
 export function getCustomRingtoneName(): string | null {
@@ -108,6 +124,121 @@ export function resolveActiveRingtone(choice: RingtoneId = getStoredRingtoneChoi
 }
 
 // ---------------------------------------------------------------------------
+// IndexedDB song storage (deeksh_ringtone_db / ringtones / custom_song)
+// ---------------------------------------------------------------------------
+
+export interface StoredCustomSong {
+  blob: Blob;
+  fileName: string;
+  savedAt: number;
+}
+
+export type LoadCustomSongResult =
+  | { status: 'ok'; song: StoredCustomSong }
+  | { status: 'empty' }
+  | { status: 'unavailable' };
+
+let idbOpenPromise: Promise<IDBDatabase | null> | null = null;
+
+export function isIndexedDbAvailable(): boolean {
+  try {
+    return typeof indexedDB !== 'undefined' && indexedDB !== null;
+  } catch {
+    return false;
+  }
+}
+
+function openRingtoneDb(): Promise<IDBDatabase | null> {
+  if (!isIndexedDbAvailable()) return Promise.resolve(null);
+  idbOpenPromise ??= new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const req = indexedDB.open(RINGTONE_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        try {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(RINGTONE_DB_STORE)) {
+            db.createObjectStore(RINGTONE_DB_STORE);
+          }
+        } catch {
+          // Store may already exist — open still succeeds below.
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return idbOpenPromise;
+}
+
+function idbRequestToPromise<T>(req: IDBRequest<T>): Promise<T | null> {
+  return new Promise<T | null>((resolve) => {
+    try {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutSong(song: StoredCustomSong): Promise<boolean> {
+  const db = await openRingtoneDb();
+  if (!db) return false;
+  try {
+    const tx = db.transaction(RINGTONE_DB_STORE, 'readwrite');
+    const result = await idbRequestToPromise(tx.objectStore(RINGTONE_DB_STORE).put(song, RINGTONE_DB_KEY));
+    return result !== null;
+  } catch {
+    return false;
+  }
+}
+
+async function idbDeleteSong(): Promise<void> {
+  const db = await openRingtoneDb();
+  if (!db) return;
+  try {
+    const tx = db.transaction(RINGTONE_DB_STORE, 'readwrite');
+    await idbRequestToPromise(tx.objectStore(RINGTONE_DB_STORE).delete(RINGTONE_DB_KEY));
+  } catch {
+    // Already gone / unavailable.
+  }
+}
+
+/** Load the uploaded song Blob from IndexedDB (never throws). */
+export async function loadCustomSong(): Promise<LoadCustomSongResult> {
+  if (!isIndexedDbAvailable()) return { status: 'unavailable' };
+  const db = await openRingtoneDb();
+  if (!db) return { status: 'unavailable' };
+  try {
+    const tx = db.transaction(RINGTONE_DB_STORE, 'readonly');
+    const raw = await idbRequestToPromise(tx.objectStore(RINGTONE_DB_STORE).get(RINGTONE_DB_KEY));
+    if (!raw || typeof raw !== 'object') return { status: 'empty' };
+    const candidate = raw as Partial<StoredCustomSong>;
+    if (!candidate.blob || typeof candidate.blob !== 'object') return { status: 'empty' };
+    return {
+      status: 'ok',
+      song: {
+        blob: candidate.blob,
+        fileName: typeof candidate.fileName === 'string' ? candidate.fileName : 'custom-song',
+        savedAt: typeof candidate.savedAt === 'number' ? candidate.savedAt : 0,
+      },
+    };
+  } catch {
+    return { status: 'empty' };
+  }
+}
+
+/** Authoritative async existence check (IndexedDB first, legacy second). */
+export async function hasCustomRingtoneAsync(): Promise<boolean> {
+  const loaded = await loadCustomSong();
+  if (loaded.status === 'ok') return true;
+  if (loaded.status === 'unavailable') return getCustomRingtoneDataUrl() !== null;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
 // Custom upload validation + storage
 // ---------------------------------------------------------------------------
 
@@ -117,19 +248,19 @@ export interface RingtoneFileLike {
   type?: string;
 }
 
-const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.ogg'];
+const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.ogg', '.m4a'];
 
 /** Returns a friendly error message, or null when the file is acceptable. */
 export function validateCustomRingtoneFile(file: RingtoneFileLike): string | null {
   if (file.size > MAX_CUSTOM_RINGTONE_BYTES) {
     const mb = (file.size / (1024 * 1024)).toFixed(1);
-    return `That file is ${mb} MB — please choose an audio file under 2 MB.`;
+    return `That file is ${mb} MB — please choose an audio file under 25 MB.`;
   }
   const name = file.name.toLowerCase();
   const byExtension = AUDIO_EXTENSIONS.some((ext) => name.endsWith(ext));
   const byMime = typeof file.type === 'string' && file.type.startsWith('audio/');
   if (!byExtension && !byMime) {
-    return 'Please choose an audio file (.mp3, .wav or .ogg).';
+    return 'Please choose an audio file (.mp3, .wav, .ogg or .m4a).';
   }
   return null;
 }
@@ -138,7 +269,12 @@ export type SaveCustomRingtoneResult =
   | { ok: true; name: string; size: number }
   | { ok: false; error: string };
 
-/** Read + persist an uploaded audio file as a Data URL; selects `custom`. */
+/**
+ * Persist an uploaded song: the Blob goes to IndexedDB (≤25 MB OK);
+ * localStorage keeps only the choice + file name. When IndexedDB is
+ * unavailable, small files (≤2 MB) fall back to the legacy Data-URL
+ * slot so older browsers still work.
+ */
 export async function saveCustomRingtone(
   file: Blob & { name?: string },
 ): Promise<SaveCustomRingtoneResult> {
@@ -146,6 +282,31 @@ export async function saveCustomRingtone(
   const invalid = validateCustomRingtoneFile({ name, size: file.size, type: file.type });
   if (invalid) return { ok: false, error: invalid };
 
+  if (isIndexedDbAvailable()) {
+    const stored = await idbPutSong({ blob: file, fileName: name, savedAt: Date.now() });
+    if (!stored) {
+      return {
+        ok: false,
+        error: 'That song could not be saved — browser storage is unavailable or full. Please try again.',
+      };
+    }
+    try {
+      storage()?.removeItem(CUSTOM_RINGTONE_KEY);
+      storage()?.setItem(CUSTOM_RINGTONE_NAME_KEY, name);
+    } catch {
+      // Name persistence failing must not lose the saved song.
+    }
+    setRingtoneChoice('custom');
+    return { ok: true, name, size: file.size };
+  }
+
+  // IndexedDB unavailable: legacy small-file path only.
+  if (file.size > LEGACY_MAX_CUSTOM_RINGTONE_BYTES) {
+    return {
+      ok: false,
+      error: 'This browser cannot store large songs (IndexedDB unavailable) — please use a file under 2 MB.',
+    };
+  }
   const dataUrl = await new Promise<string | null>((resolve) => {
     try {
       const reader = new FileReader();
@@ -159,7 +320,6 @@ export async function saveCustomRingtone(
   if (!dataUrl) {
     return { ok: false, error: 'That file could not be read. Please try a different audio file.' };
   }
-
   try {
     storage()?.setItem(CUSTOM_RINGTONE_KEY, dataUrl);
     storage()?.setItem(CUSTOM_RINGTONE_NAME_KEY, name);
@@ -173,8 +333,8 @@ export async function saveCustomRingtone(
   return { ok: true, name, size: file.size };
 }
 
-/** Remove the custom track and reset the choice back to a preset. */
-export function removeCustomRingtone(): void {
+/** Remove the custom song (IndexedDB + keys) and reset choice to a preset. */
+export async function removeCustomRingtone(): Promise<void> {
   try {
     storage()?.removeItem(CUSTOM_RINGTONE_KEY);
     storage()?.removeItem(CUSTOM_RINGTONE_NAME_KEY);
@@ -182,6 +342,7 @@ export function removeCustomRingtone(): void {
     // Already gone.
   }
   if (getStoredRingtoneChoice() === 'custom') setRingtoneChoice(DEFAULT_RINGTONE);
+  await idbDeleteSong();
 }
 
 // ---------------------------------------------------------------------------
@@ -292,6 +453,7 @@ export function unlockAudio(): boolean {
 export function resetSharedAudioContextForTests(): void {
   removeUnlockListeners();
   audioUnlocked = false;
+  idbOpenPromise = null;
   activeOscillators.clear();
   try {
     void sharedCtx?.close();
@@ -465,13 +627,23 @@ function startSynthRingtone(
 // ---------------------------------------------------------------------------
 
 function startCustomRingtone(
-  dataUrl: string,
   onBlockedChange?: (blocked: boolean) => void,
 ): RingtoneHandle {
   let audio: HTMLAudioElement | null = null;
   let fallback: RingtoneHandle | null = null;
   let stopped = false;
   let fellBack = false;
+  let objectUrl: string | null = null;
+
+  const revokeObjectUrl = () => {
+    if (!objectUrl) return;
+    try {
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      // Already revoked / unsupported.
+    }
+    objectUrl = null;
+  };
 
   const fallBack = () => {
     if (stopped || fellBack) return;
@@ -481,54 +653,77 @@ function startCustomRingtone(
     } catch {
       // Nothing playing.
     }
-    // Blocked (autoplay) or broken file: tell the caller, then fall back
-    // to the classic synth — the outer duration timer in startRingtone
-    // still calls stop(), which stops the fallback too.
+    revokeObjectUrl();
+    // Blocked (autoplay), missing song, or broken file: tell the caller,
+    // then fall back to the classic synth — the outer duration timer in
+    // startRingtone still calls stop(), which stops the fallback too.
     onBlockedChange?.(true);
     fallback = startSynthRingtone(DEFAULT_RINGTONE, onBlockedChange);
   };
 
-  try {
-    if (typeof Audio === 'undefined') return NOOP_HANDLE;
-    audio = new Audio(dataUrl);
-    audio.loop = true;
-    audio.volume = CUSTOM_RINGTONE_VOLUME;
-    audio.addEventListener?.('error', fallBack);
-    const played = audio.play() as unknown;
-    if (played && typeof (played as Promise<void>).then === 'function') {
-      (played as Promise<void>).then(
-        () => {
-          if (!stopped && !fellBack) onBlockedChange?.(false);
-        },
-        fallBack,
-      );
-    } else if (!fellBack) {
-      onBlockedChange?.(false);
+  // IndexedDB reads are async: the handle returns immediately, playback
+  // starts once the Blob loads, and stop() before that cancels safely.
+  void (async () => {
+    let url: string | null = null;
+    try {
+      if (typeof Audio === 'undefined') {
+        fallBack();
+        return;
+      }
+      const loaded = await loadCustomSong();
+      if (stopped) return;
+      if (loaded.status === 'ok') {
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          url = URL.createObjectURL(loaded.song.blob);
+          objectUrl = url;
+        }
+      } else if (loaded.status === 'unavailable') {
+        // No IndexedDB in this browser: legacy ≤2 MB Data URL still plays.
+        url = getCustomRingtoneDataUrl();
+      }
+      if (stopped) {
+        revokeObjectUrl();
+        return;
+      }
+      if (!url) {
+        fallBack();
+        return;
+      }
+      audio = new Audio(url);
+      audio.loop = true;
+      audio.volume = CUSTOM_RINGTONE_VOLUME;
+      audio.addEventListener?.('error', fallBack);
+      const played = audio.play() as unknown;
+      if (played && typeof (played as Promise<void>).then === 'function') {
+        (played as Promise<void>).then(
+          () => {
+            if (!stopped && !fellBack) onBlockedChange?.(false);
+          },
+          fallBack,
+        );
+      } else if (!fellBack) {
+        onBlockedChange?.(false);
+      }
+    } catch {
+      if (!stopped) fallBack();
     }
-  } catch {
-    if (!fellBack) {
-      fellBack = true;
-      onBlockedChange?.(true);
-      return startSynthRingtone(DEFAULT_RINGTONE, onBlockedChange);
-    }
-    return NOOP_HANDLE;
-  }
+  })();
 
-  const customAudio = audio;
   return {
     stop: () => {
       if (stopped) return;
       stopped = true;
       try {
-        customAudio?.pause();
+        audio?.pause();
       } catch {
         // Already stopped.
       }
       try {
-        if (customAudio) customAudio.currentTime = 0;
+        if (audio) audio.currentTime = 0;
       } catch {
         // No-op in headless environments.
       }
+      revokeObjectUrl();
       fallback?.stop();
     },
   };
@@ -560,7 +755,7 @@ export function startRingtone(options: StartRingtoneOptions = {}): RingtoneHandl
   try {
     const active = resolveActiveRingtone(options.choice ?? getStoredRingtoneChoice());
     inner = active === 'custom'
-      ? startCustomRingtone(getCustomRingtoneDataUrl() ?? '', options.onBlockedChange)
+      ? startCustomRingtone(options.onBlockedChange)
       : startSynthRingtone(active, options.onBlockedChange);
   } catch {
     inner = NOOP_HANDLE;
@@ -585,7 +780,7 @@ export function startRingtone(options: StartRingtoneOptions = {}): RingtoneHandl
   };
 }
 
-/** Play a ringtone briefly (default 2s) as an audible preview. */
-export function previewRingtone(choice?: RingtoneId, durationMs = 2000): RingtoneHandle {
+/** Play a ringtone briefly (default 3s) as an audible preview. */
+export function previewRingtone(choice?: RingtoneId, durationMs = 3000): RingtoneHandle {
   return startRingtone({ choice, durationMs });
 }

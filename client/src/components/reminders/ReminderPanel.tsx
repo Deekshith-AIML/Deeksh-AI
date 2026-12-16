@@ -36,6 +36,7 @@ import {
   getCustomRingtoneName,
   getStoredRingtoneChoice,
   hasCustomRingtone,
+  hasCustomRingtoneAsync,
   previewRingtone,
   removeCustomRingtone,
   saveCustomRingtone,
@@ -129,9 +130,10 @@ function NotificationAlertsButton() {
 
 /**
  * Ringtone control: preset selector (Classic / Marimba / Pulse /
- * Custom Audio), custom-audio upload (≤ 2 MB, stored locally) and
- * one-click remove. Changing or uploading plays a 2-second preview;
- * the chosen ringtone is what incoming/test calls ring with.
+ * Custom), full-song upload (≤ 25 MB, stored in IndexedDB) and
+ * one-click remove. Uploading switches to Custom, shows a
+ * "🎵 Song loaded" badge and plays a 3-second preview; the chosen
+ * ringtone is what incoming/test calls ring with.
  */
 function RingtoneSelector() {
   const [hasCustom, setHasCustom] = useState<boolean>(() => hasCustomRingtone());
@@ -145,12 +147,30 @@ function RingtoneSelector() {
 
   useEffect(() => () => previewRef.current?.stop(), []);
 
+  // Authoritative existence check in IndexedDB (the sync probe only sees
+  // localStorage hints): corrects the selector if the song is gone.
+  useEffect(() => {
+    let cancelled = false;
+    void hasCustomRingtoneAsync().then((ok) => {
+      if (cancelled) return;
+      setHasCustom(ok);
+      if (ok) {
+        setCustomName(getCustomRingtoneName());
+      } else if (getStoredRingtoneChoice() === 'custom') {
+        setChoice('classic');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const playPreview = (id: RingtoneId) => {
     // The click/change that got us here is a user gesture — creating and
     // resuming the AudioContext inside it defeats autoplay suspension.
     unlockAudio();
     previewRef.current?.stop();
-    previewRef.current = previewRingtone(id, 2000);
+    previewRef.current = previewRingtone(id, 3000);
   };
 
   const handleSelect = (e: ChangeEvent<HTMLSelectElement>) => {
@@ -177,8 +197,8 @@ function RingtoneSelector() {
     playPreview('custom');
   };
 
-  const handleRemoveCustom = () => {
-    removeCustomRingtone();
+  const handleRemoveCustom = async () => {
+    await removeCustomRingtone();
     setHasCustom(false);
     setCustomName(null);
     setChoice('classic');
@@ -204,12 +224,12 @@ function RingtoneSelector() {
           <option value="marimba">Marimba</option>
           <option value="pulse">Pulse</option>
           <option value="custom" disabled={!hasCustom}>
-            Custom
+            {hasCustom ? `🎵 ${customName ?? 'Custom'}` : 'Custom'}
           </option>
         </select>
         <label
           className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-ink2 transition-colors hover:bg-subtle hover:text-ink"
-          title="Upload your own ringtone (.mp3, .wav or .ogg, up to 2 MB)"
+          title="Upload your own ringtone (.mp3, .wav, .ogg or .m4a, up to 25 MB)"
         >
           <Upload className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">Upload .mp3</span>
@@ -221,10 +241,19 @@ function RingtoneSelector() {
             onChange={(e) => void handleFile(e)}
           />
         </label>
+        {hasCustom && choice === 'custom' && (
+          <span
+            role="status"
+            title={customName ? `Custom song loaded: ${customName}` : 'Custom song loaded'}
+            className="inline-flex h-6 max-w-[170px] items-center truncate rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 text-[10px] font-medium text-emerald-600"
+          >
+            🎵 Song loaded
+          </span>
+        )}
         {hasCustom && (
           <button
             type="button"
-            onClick={handleRemoveCustom}
+            onClick={() => void handleRemoveCustom()}
             aria-label="Remove Custom"
             title={customName ? `Remove custom ringtone (${customName})` : 'Remove custom ringtone'}
             className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-red-500 transition-colors hover:bg-red-500/10"
