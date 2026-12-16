@@ -1,153 +1,119 @@
-# AI Task Assistant (PA-using-CR)
+# DEEKSH AI — Local-First Autonomous Personal Operating System
 
-A full-stack AI personal assistant: natural-language chat that creates and
-updates tasks, schedules reminder emails, extracts long-term memories, and
-answers questions over an uploaded document Knowledge Base with `[S#]`
-citations.
-
-- **Client** — Next.js 15 + React 19 + TypeScript + Zustand + Tailwind
-- **Server** — Express + TypeScript (Node ≥ 20), OpenAI-compatible Gemini/Ollama
-  chat with tool calling, background schedulers
-- **Worker** — supervised background process (reminders, memory extraction,
-  document processing, agent workflows)
-- **Database** — PostgreSQL 16 + pgvector (Docker), Supabase Auth (gotrue) +
-  PostgREST, Row-Level Security on every user table
+DEEKSH AI is a standalone, local-first Autonomous Personal Operating System designed for long-term memory, source-verified knowledge retrieval, and proactive task execution. It runs entirely on your machine: no external chatbot comparisons, no cloud dependencies unless you choose them, and full privacy by default.
 
 ---
 
-## 1. Architecture
+## Core Pillars
 
+### 1. Autonomous Long-Term Memory Vault
+Asynchronous background extraction pipeline (`auto-extraction`) that silently captures user facts, preferences, and deadlines during natural conversation. Features semantic deduplication, confidence-scored storage, and consent-gated persistence. Extracted facts surface as “Remembered” pills in chat and persist across sessions.
+
+### 2. Verifiable Hybrid RAG Engine
+Multi-source ingestion (PDFs, Notes & Docs, YouTube transcripts, past conversations) combining dense vector similarity + lexical keyword search. Clickable `[S1]`–`[S5]` source citation badges ground every answer in the user’s own content. A strict `0.62` relevance floor on action intents prevents RAG noise from triggering tasks or reminders.
+
+### 3. Conversational Workspace Execution
+Natural language routing to Kanban **Tasks Board**, **Reminders**, and **Notes & Docs** with deterministic guardrails. Action intents (`create_task`, `remind_me`) skip RAG entirely and use a deterministic fallback that parses title/priority/due/offset from the user’s own words. Pure task/reminder commands face no document-context injection, eliminating hallucinated confirmations.
+
+### 4. Proactive Multi-Modal Alerts
+- **Incoming Call Overlay** with pulsing avatar, live call timer, and OS desktop notifications
+- **Answer & Speak** readout via browser `SpeechSynthesis` TTS
+- **Snooze 5m** and automated **Resend Email** reminders
+- Custom `.mp3`/`.wav`/`.ogg`/`.m4a` song upload stored locally in **IndexedDB** (≤25 MB); choice='custom' + fileName in localStorage
+- Ringtone engine uses a shared resumable AudioContext with gesture-unlock listeners (`pointerdown`/`keydown`/`click`), audible `0.001 → 0.35 → 0.001` envelope, and preset cadences (classic 440+480 Hz, marimba ascending, pulse triple-beep)
+
+### 5. Command-Driven Action Launcher
+- **Ctrl + K** Global keyboard-first Command Palette for instant cross-workspace search and zero-mouse navigation
+- Deterministic slash commands: `/todo`, `/done`, `/play`, `/search`, `/open`, `/email`, `/digest`, `/note`
+- `+ New Chat` always switches the active workspace view to `'chat'` from **every** view (`tasks`, `reminders`, `docs`, `memory`)
+
+### 6. Adaptive UX & Privacy (BYOK)
+- Adaptive themes: **Obsidian Dark** and **Warm Alabaster**
+- URL-synced conversation history (`?c=<id>`)
+- **BYOK** (Bring Your Own Key) Gemini API key configuration; key is per-request only, never logged or persisted
+
+---
+
+## Architecture
+
+```text
+       Next.js Client (Zustand + Web Audio/IndexedDB/TTS)
+              │
+              ▼  HTTPS/JSON
+       ┌─────────────────────────────────────────────────────────────┐
+       │                 Express API Server (/:3001)                 │
+       │  ┌─────────────────────┐  ┌─────────────────────────────┐ │
+       │  │ Intent Router       │  │  AI Service (tool-calling)  │ │
+       │  │ • isPureActionIntent        │  │ • create_task / create_note │ │
+       │  │ • isTaskReminderActionIntent│  │ • executeCreateNote         │ │
+       │  │ • hasDocumentReference      │  │ • Deterministic fallback    │ │
+       │  │ • ACTION_RAG_SCORE_THRESHOLD│  │ • save_memory               │ │
+       │  └─────────────────────┘  └─────────────────────────────┘ │
+       │  ┌─────────────────────┐  ┌─────────────────────────────┐ │
+       │  │ Service Layer       │  │  PostgREST / pgvector       │ │
+       │  │ • task.service.ts       │  │ • knowledge_docs + chunks   │ │
+       │  │ • reminder.service.ts   │  │ • memories + vectors        │ │
+       │  │ • knowledge.service.ts  │  │ • documents + HNSW indexes  │ │
+       │  └─────────────────────┘  └─────────────────────────────┘ │
+       │              │                       ▲                  │
+       │              ▷  Supabase Auth (gotrue) ◄───────────────┘
+       │              │                       │
+       │              ▼                       ▼
+       │   PostgreSQL 16 + pgvector (Docker)     Resend Email
+       └─────────────────────────────────────────────────────────────┘
 ```
-┌────────────────────┐      HTTPS/JSON       ┌──────────────────────┐
-│  Next.js client    │ ────────────────────► │  Express API server  │
-│  :3002 (start)     │  Bearer Supabase JWT  │  :3001               │
-└─────────┬──────────┘                       └──────────┬───────────┘
-          │ Supabase Auth (gotrue :55435)              │ service-role client
-          ▼                                            ▼
-┌──────────────────────────────────────────────────────────────────┐
-│  PostgreSQL 16 + pgvector  (container m61-pg, host port 55434)   │
-│  public.*: users, tasks, messages, reminders, memories,         │
-│  documents, document_chunks, agent_runs/steps/approvals,        │
-│  scheduler_heartbeats, … (17 tables, RLS on all)                │
-│  PostgREST (m61-pgrst :55436)  ←  shim :55437 (SUPABASE_URL)    │
-└──────────────────────────────▲───────────────────────────────────┘
-                               │
-                    ┌──────────┴────────────┐
-                    │  worker:supervised     │  ← reminders, memory
-                    │  (separate process)    │    extraction, documents,
-                    └───────────────────────┘    agent workflows
+
+### Folder Tree
+
+```text
+.
+├─ client/                Next.js 15 + React 19 + TypeScript + Zustand + Tailwind
+├─ server/                Express + TypeScript (Node 20), Gemini/Ollama chat + tooling
+│  ├─ src/
+│  │  ├─ agents/          agent approval/orchestration layers
+│  │  ├─ controllers/      API route handlers (chat, knowledge, reminder, etc.)
+│  │  ├─ services/        core business logic (intent, action-fallback, knowledge, memory, etc.)
+│  │  ├─ types/           shared Zod schemas & TypeScript interfaces
+│  │  └─ routes/          Express router definitions
+│  └─ supabase/migrations/ 18 PostgreSQL migrations (pgvector, HNSW, RLS, agent workflows)
+├─ shared/                Zod schemas and helpers used by both client and server
+├─ package.json           root scripts (install:all, dev:server, dev:client, test, typecheck, build:server, build:client)
+└─ README.md              this file
 ```
 
-Three deployable units (`server/`, worker inside `server/`, `client/`) plus a
-local Supabase-style stack under `supabase/local-dev/`. `shared/` holds Zod
-schemas and helpers used by both sides.
-
-### Local ports
-
-| Port | Component |
-|---|---|
-| `55434` | PostgreSQL (`m61-pg`, db `task_assistant`) |
-| `55435` | Supabase gotrue / Auth (`m61-gotrue`) |
-| `55436` | PostgREST (`m61-pgrst`) |
-| `55437` | **Local shim** (`supabase/local-dev/m61-shim.mjs`) — the `SUPABASE_URL` front door; routes `/rest/v1` → 55436 and `/auth/v1` → 55435 |
-| `3001` | Express API server |
-| `3002` | Next.js frontend (`next start`) |
-| `11434` | Ollama (optional; local 768-dim embeddings) |
-
 ---
 
-## 2. Prerequisites
+## Setup, Environment Variables & Testing
 
-- Node.js ≥ 20 (developed on 22) + npm
-- Docker Desktop (for the `m61-*` containers)
-- Optional: [Ollama](https://ollama.com) with `embeddinggemma` for local
-  768-dimension embeddings
-
----
-
-## 3. Local startup
-
-### 3.1 Database stack (Docker)
-
-The three containers already exist locally (data lives in the `m61-pgdata`
-volume — **never drop it**):
+### Local Setup
 
 ```powershell
+# 1. Install everything
+npm run install:all
+
+# 2. Start the database stack (Docker Desktop must be running)
 docker start m61-pg m61-pgrst m61-gotrue
-```
 
-All migrations `0001`–`0018` are applied to `task_assistant`. If you need to
-apply a migration manually:
-
-```powershell
-docker cp supabase/migrations/<file>.sql m61-pg:/tmp/mig.sql
-docker exec m61-pg psql -U postgres -d task_assistant -v ON_ERROR_STOP=1 -f /tmp/mig.sql
-```
-
-Verify the whole schema (read-only, 262 assertions, raises `EXCEPTION` on any
-failure):
-
-```powershell
-npm run verify:migrations --prefix server
-```
-
-### 3.2 The `:55437` shim
-
-The backend's `SUPABASE_URL` points at the shim, which fans out to gotrue and
-PostgREST. **Without it the server and worker log `TypeError: fetch failed`.**
-
-```powershell
+# 3. Start the shim (required for Supabase auth)
 node supabase/local-dev/m61-shim.mjs
-```
 
-### 3.3 Server (`:3001`)
+# 4. Configure environment variables
+#   - server/.env  (gitignored) — see env table below
+#   - client/.env.local  (gitignored) — see env table below
 
-```powershell
-npm install --prefix server
-# configure server/.env first (see §4) — SUPABASE_URL=http://127.0.0.1:55437
-npm run dev --prefix server        # tsx watch
-# or production-style:
-npm run build --prefix server
-npm start --prefix server
-```
+# 5. Start the servers
+npm run dev:server   # :3001  (tsx watch)
+npm run dev:client   # :3002  (next dev, default :3000 then proxy to :3002)
 
-### 3.4 Worker (supervised)
-
-```powershell
-npm run worker:supervised --prefix server
-```
-
-The supervisor restarts the worker on crash and records scheduler heartbeats
-(visible via `GET /api/health/schedulers`). It needs
-`SUPABASE_SERVICE_ROLE_KEY` in `server/.env`.
-
-### 3.5 Client (`:3002`)
-
-```powershell
-npm install --prefix client
-# configure client/.env.local first (see §4)
-npm run build --prefix client
-npx --prefix client next start -p 3002     # serves client/.next on :3002
-# development:
-npm run dev --prefix client                # next dev (default :3000)
-```
-
-> After re-running `npm run build` in `client/`, restart the `next start`
-> process — a new `.next` build is only picked up on restart.
-
-### 3.6 Health checks
-
-```powershell
+# 6. Health checks
 curl http://localhost:3001/health                 # 200
-curl http://localhost:3001/api/health/schedulers  # 200 — per-scheduler ok/last_error
-curl http://localhost:3002/                       # 200 — frontend
+curl http://localhost:3001/api/health/schedulers  # 200
+curl http://localhost:3002/                       # 200
 ```
 
----
+### Environment Variables
 
-## 4. Environment variables
-
-### Server — `server/.env` (gitignored)
+#### Server — `server/.env` (gitignored)
 
 | Variable | Required | Notes |
 |---|---|---|
@@ -157,23 +123,23 @@ curl http://localhost:3002/                       # 200 — frontend
 | `SUPABASE_URL` | yes | local: `http://127.0.0.1:55437` (the shim) |
 | `SUPABASE_ANON_KEY` | yes | public key |
 | `SUPABASE_SERVICE_ROLE_KEY` | worker only | secret; never shipped to the client |
-| `LLM_PROVIDER` | no | `auto` (default) \| `gemini` \| `ollama` \| `mock` — chat provider selection, independent of `NODE_ENV`; invalid values fail fast at startup |
+| `LLM_PROVIDER` | no | `auto` (default) • `gemini` • `ollama` • `mock` |
 | `GEMINI_API_KEY` | chat | server-side only |
 | `GEMINI_MODEL` | no | default `gemini-3.8-flash` |
 | `GEMINI_BASE_URL` | no | OpenAI-compatible endpoint override |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | ollama | local chat/eval |
-| `EMAIL_PROVIDER` | no | `auto` (default) \| `resend` \| `mock` — `resend` without credentials degrades to `mock` with a warning |
-| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | real email | placeholders ⇒ mock delivery (no real emails sent) |
-| `EMBEDDING_PROVIDER` | no | `auto` (default) \| `gemini` \| `ollama` \| `mock` — unknown values raise a typed error |
+| `EMAIL_PROVIDER` | no | `auto` (default) • `resend` • `mock` |
+| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | real email | placeholders; mock delivery if absent |
+| `EMBEDDING_PROVIDER` | no | `auto` (default) • `gemini` • `ollama` • `mock` |
 | `GEMINI_EMBEDDING_MODEL` | no | default `gemini-embedding-2` (1536-d) |
 | `OLLAMA_EMBEDDING_MODEL` | ollama | `embeddinggemma` (768-d) |
 | `EMBEDDING_TIMEOUT_MS` | no | embedding call timeout |
-| `STORAGE_PROVIDER` | no | `supabase` (default) \| `local` |
+| `STORAGE_PROVIDER` | no | `supabase` (default) • `local` |
 | `DOCUMENTS_BUCKET` / `LOCAL_STORAGE_DIR` | no | document storage target |
 | `APP_BASE_URL` | no | links inside reminder emails |
-| `WORKER_INTERVAL_MS`, `STALE_SECONDS`, `LEASE_TTL_SECONDS`, `BACKOFF_BASE_MS`, `BACKOFF_MAX_MS`, `MAX_RETRIES`, `WORKER_BATCH_SIZE` | no | scheduler tuning (defaults shown in `server/src/server.ts`) |
+| `WORKER_INTERVAL_MS`, `STALE_SECONDS`, `LEASE_TTL_SECONDS`, `BACKOFF_BASE_MS`, `BACKOFF_MAX_MS`, `MAX_RETRIES`, `WORKER_BATCH_SIZE` | no | scheduler tuning (defaults in `server/src/server.ts`) |
 
-### Client — `client/.env.local` (gitignored)
+#### Client — `client/.env.local` (gitignored)
 
 | Variable | Required | Notes |
 |---|---|---|
@@ -181,119 +147,56 @@ curl http://localhost:3002/                       # 200 — frontend
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | public |
 | `NEXT_PUBLIC_API_URL` | no | default `http://localhost:3001/api` |
 
-Never place `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY` or `RESEND_API_KEY`
-in a `NEXT_PUBLIC_*` variable.
+> Never place `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY` or `RESEND_API_KEY`
+> in a `NEXT_PUBLIC_*` variable.
 
----
-
-## 5. Database migrations (`supabase/migrations/`)
-
-All 18 migrations are applied to the local `task_assistant` database:
-
-| # | File | Purpose |
-|---|---|---|
-| 0001 | `init` | `users`, `tasks`, `messages`, enums, RLS, auth trigger |
-| 0002 | `auth_hardening` | `users.id → auth.users.id` FK, profile sync |
-| 0003 | `scheduled_reminders` | `reminders`, atomic claim/recover RPCs |
-| 0004 | `google_auth` | Google identity, `integration_grants` |
-| 0005 | `memory_engine` | `memories` (`vector(1536)` + HNSW), settings, extraction jobs |
-| 0006 | `memory_extraction_index_constraints` | claim/user indexes |
-| 0007 | `memory_dedupe_unique_index` | partial UNIQUE dedupe + audit table |
-| 0008 | `match_memories_category_and_conflict_link` | category filter, `conflict_with` |
-| 0009 | `match_memories_hybrid_lexical` | hybrid vector + full-text `match_memories` |
-| 0010 | `service_role_worker_grants` | least-privilege worker grants |
-| 0011 | `documents_schema` | `documents`, `document_chunks` (`vector(1536)` + HNSW), jobs, `match_document_chunks` |
-| 0012 | `documents_storage` | private `documents` bucket + storage policies (no-op without a `storage` schema) |
-| 0013 | `agent_workflows` | `agent_runs/steps/approvals/audit_events`, owner triggers, RLS |
-| 0014 | `agent_workflow_leases` | step claim leases |
-| 0015 | `agent_workflow_retry` | retry scheduling |
-| 0016 | `agent_workflow_atomic_claim` | `atomic_step_claim()` RPC |
-| 0017 | `scheduler_heartbeats` | heartbeat table + service-role grants |
-| 0018 | `embedding_dimension_support` | parallel **768-d** space: `embedding_768` columns, 2 HNSW indexes, `match_*_768` RPCs, relaxed dimension CHECKs |
-
-**Verification:** `npm run verify:migrations --prefix server` runs
-`supabase/local-dev/verify_migrations_0001_0018.sql` — a read-only
-(`BEGIN READ ONLY … ROLLBACK`), idempotent script asserting every table,
-vector column, index, RPC, CHECK constraint, RLS flag and policy from
-`0001`–`0018`. Any failed assertion raises an explicit `EXCEPTION` and psql
-exits non-zero.
-
-**Embedding spaces (0018):** Gemini (`gemini-embedding-2`) writes 1536-d
-vectors to `embedding`; Ollama (`embeddinggemma`) writes 768-d vectors to
-`embedding_768`. The two spaces never mix — queries against the wrong space
-are rejected with `SPACE_MISMATCH` (HTTP 400) before any RPC call. Use
-`npm run reembed --prefix server -- '--all'` to migrate rows between spaces.
-
----
-
-## 6. npm scripts
-
-### Root
-
-| Script | Command |
-|---|---|
-| `npm run install:all` | install root + server + client |
-| `npm run dev:server` / `dev:client` | dev servers |
-| `npm run build:server` / `build:client` | production builds |
-| `npm run typecheck` | server + client `tsc --noEmit` |
-| `npm test` | server test suite |
-
-### Server (`server/`)
-
-| Script | Purpose |
-|---|---|
-| `npm test` / `npm run test:watch` | Vitest suite (**701 tests / 46 files**) |
-| `npm run typecheck` | `tsc --noEmit` for source **and** tests |
-| `npm run build` / `npm start` | compile / run the API |
-| `npm run dev` | `tsx watch` API on `:3001` |
-| `npm run worker` / `worker:dev` | worker (single run / watch) |
-| `npm run worker:supervised` | worker under a crash-restarting supervisor |
-| `npm run start:worker` / `start:worker:supervised` | compiled worker entry points |
-| `npm run verify:migrations` | run the 0001–0018 read-only schema verification |
-| `npm run reembed` | re-embed documents/memories into the active space (add `'--' --all --dry-run` to preview; PowerShell 5.1 needs the quoted `'--'`) |
-| `npm run smoke:embeddings[:gemini\|:ollama]` | embedding provider smoke tests |
-| `npm run eval:documents[:self-check]` | document-RAG evaluation (opt-in, needs `EVAL_*` vars) |
-
-### Client (`client/`)
-
-| Script | Purpose |
-|---|---|
-| `npm test` | Vitest + React Testing Library (**28 tests / 4 files**) |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm run build` / `npm start` | Next.js production build / serve |
-| `npm run dev` | `next dev` |
-| `npm run lint` | `next lint` |
-
----
-
-## 7. Tests & quality gates
+### Testing
 
 ```powershell
-# server
-npm test --prefix server          # 701/701
+# Server — 701 Vitest unit & integration tests
+npm test --prefix server        # 701/701
 npm run typecheck --prefix server
 npm run build --prefix server
 
-# client
-npm test --prefix client          # 28/28
+# Client — 28 Vitest tests + typecheck + build
+npm test --prefix client        # 28/28
 npx --prefix client tsc --noEmit
-npm run build --prefix client     # then restart the :3002 process
+npm run build --prefix client   # then restart the :3002 process
 ```
 
-Server tests run against test doubles with a dead `SUPABASE_URL`
-(`server/tests/setup.ts`) — they can never touch a live database. Client
-tests cover `api.ts` (bearer attachment, error sanitization, 401 handling),
-`AuthGate`, the Kanban board (status/priority rendering + mutations), and the
-chat message list with `[S#]` citation rendering.
+Server tests run against test doubles with a dead `SUPABASE_URL` — they can never touch a live database. Client tests cover `api.ts` (bearer attachment, error sanitization, 401 handling), `AuthGate`, the Kanban board (status/priority rendering + mutations), and the chat message list with `[S#]` citation rendering.
+
+### npm Scripts (root)
+
+| Script | Command |
+|---|---|
+| `npm run install:all` | `npm install` + `npm install --prefix server` + `npm install --prefix client` |
+| `npm run dev:server` | `tsx watch` API on `:3001` |
+| `npm run dev:client` | `next dev` (default :3000, proxies to :3002) |
+| `npm run build:server` | `tsc` then `npm start --prefix server` |
+| `npm run build:client` | `next build --prefix client` |
+| `npm run typecheck` | server + client `tsc --noEmit` |
+| `npm test` | server Vitest suite (701 tests / 46 files) |
 
 ---
 
-## 8. Known limitations
+## Known Limitations
 
-- **Resend email delivery** needs a real `RESEND_API_KEY` +
-  `RESEND_FROM_EMAIL`; otherwise the mock provider sends nothing.
+- **Resend email delivery** needs a real `RESEND_API_KEY` + `RESEND_FROM_EMAIL`; otherwise the mock provider sends nothing.
 - **Google OAuth** needs real Google Cloud credentials (placeholders locally).
 - `npm audit` reports Zod-related advisories requiring a Zod 4 major upgrade.
 - No rate limiting / `helmet` yet; recommended before public deployment.
+- Custom ringtone upload is limited to ≤25 MB and extensions `.mp3`/`.wav`/`.ogg`/`.m4a`.
+- IndexedDB storage is browser-dependent; fallback to Data-URL path when IndexedDB unavailable.
 
 See `PROJECT_STATUS_REPORT.md` for the full evidence-based status.
+
+---
+
+## Committing This Update
+
+```powershell
+git status -s   # should show ONLY README.md modified/added
+git add README.md
+git commit -m "docs: update README with full architecture, features, and setup guide"
+```
