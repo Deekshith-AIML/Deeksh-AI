@@ -39,11 +39,14 @@ import {
   getCustomRingtoneDataUrl,
   getStoredRingtoneChoice,
   hasCustomRingtone,
+  isAudioUnlocked,
   removeCustomRingtone,
+  resetSharedAudioContextForTests,
   resolveActiveRingtone,
   saveCustomRingtone,
   setRingtoneChoice,
   startRingtone,
+  unlockAudio,
   validateCustomRingtoneFile,
 } from '@/utils/ringtonePlayer';
 import type { Reminder } from '@/types';
@@ -54,9 +57,23 @@ import type { Reminder } from '@/types';
 
 const speechSpeak = vi.fn();
 const speechCancel = vi.fn();
+interface FakeOscillator {
+  type: string;
+  frequency: { value: number };
+  onended: (() => void) | null;
+  connect: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+}
+
 const audioInstances: Array<{
+  state: string;
+  resume: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
   createOscillator: ReturnType<typeof vi.fn>;
+  createGain: ReturnType<typeof vi.fn>;
+  oscillators: FakeOscillator[];
 }> = [];
 const notificationInstances: Array<{ title: string; options?: NotificationOptions }> = [];
 
@@ -70,24 +87,42 @@ class FakeUtterance {
 }
 
 class FakeAudioContext {
+  static initialState = 'running';
+  static resumeSucceeds = true;
   currentTime = 0;
   destination = {};
-  resume = vi.fn(async () => undefined);
-  close = vi.fn(async () => undefined);
-  createOscillator = vi.fn(() => ({
-    type: '',
-    frequency: { value: 0 },
-    connect: vi.fn(),
-    start: vi.fn(),
-    stop: vi.fn(),
-  }));
+  state = FakeAudioContext.initialState;
+  oscillators: FakeOscillator[] = [];
+  resume = vi.fn(async () => {
+    // Flip asynchronously like a real browser resume() resolution.
+    await Promise.resolve();
+    if (FakeAudioContext.resumeSucceeds) this.state = 'running';
+  });
+  close = vi.fn(async () => {
+    this.state = 'closed';
+  });
+  createOscillator = vi.fn(() => {
+    const osc: FakeOscillator = {
+      type: '',
+      frequency: { value: 0 },
+      onended: null,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+    };
+    this.oscillators.push(osc);
+    return osc;
+  });
   createGain = vi.fn(() => ({
     gain: {
       value: 0,
       setValueAtTime: vi.fn(),
       linearRampToValueAtTime: vi.fn(),
+      cancelScheduledValues: vi.fn(),
     },
     connect: vi.fn(),
+    disconnect: vi.fn(),
   }));
   constructor() {
     audioInstances.push(this as never);
@@ -111,6 +146,7 @@ const audioElementInstances: FakeAudio[] = [];
 class FakeAudio {
   static playImpl: () => Promise<void> = async () => undefined;
   loop = false;
+  volume = 1;
   currentTime = 0;
   play = vi.fn(() => FakeAudio.playImpl());
   pause = vi.fn();
@@ -175,6 +211,9 @@ let serverReminders: Reminder[] = [];
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
+  resetSharedAudioContextForTests();
+  FakeAudioContext.initialState = 'running';
+  FakeAudioContext.resumeSucceeds = true;
   installBrowserFakes();
   audioInstances.length = 0;
   notificationInstances.length = 0;
@@ -268,8 +307,10 @@ describe('IncomingCallModal — answer & speak', () => {
     expect(screen.getByTestId('call-timer')).toHaveTextContent(/^00:\d\d$/);
     expect(screen.getByText(/Call connected/)).toBeInTheDocument();
 
-    // Ringtone context closed on answer.
-    await waitFor(() => expect(audioInstances[0]!.close).toHaveBeenCalled());
+    // Ringtone silenced on answer: scheduled oscillators stopped.
+    await waitFor(() =>
+      expect(audioInstances[0]!.oscillators.some((o) => o.stop.mock.calls.length > 0)).toBe(true),
+    );
   });
 
   it('ticks the live call timer (00:00 → 00:01)', () => {
@@ -386,18 +427,35 @@ describe('ringtonePlayer — presets', () => {
     expect(getStoredRingtoneChoice()).toBe('pulse');
   });
 
-  it('synthesizes each preset via AudioContext and stops cleanly', () => {
+  it('synthesizes each preset via the shared AudioContext and stops cleanly', () => {
     for (const preset of ['classic', 'marimba', 'pulse'] as const) {
-      const before = audioInstances.length;
       const handle = startRingtone({ choice: preset });
-      expect(audioInstances.length).toBe(before + 1);
-      const ctx = audioInstances[audioInstances.length - 1]!;
+      // Shared context: created once, reused across rings.
+      expect(audioInstances.length).toBe(1);
+      const ctx = audioInstances[0]!;
       expect(ctx.createOscillator).toHaveBeenCalled();
+      const oscs = [...ctx.oscillators];
+      expect(oscs.length).toBeGreaterThan(0);
       handle.stop();
-      expect(ctx.close).toHaveBeenCalledTimes(1);
-      handle.stop(); // idempotent
-      expect(ctx.close).toHaveBeenCalledTimes(1);
+      // Scheduled oscillators silenced; shared context NOT closed.
+      for (const osc of oscs) expect(osc.stop).toHaveBeenCalled();
+      expect(ctx.close).not.toHaveBeenCalled();
+      handle.stop(); // idempotent — no throw, no double-stop
     }
+  });
+
+  it('uses the audible 0.35 peak gain envelope (click-free)', () => {
+    const handle = startRingtone({ choice: 'classic' });
+    const ctx = audioInstances[0]!;
+    // Inspect scheduled gain ramps on the tone gains: 0.001 → 0.35 → 0.001.
+    const gainNodes = (ctx.createGain as unknown as { mock: { results: Array<{ value: { gain: { setValueAtTime: ReturnType<typeof vi.fn>; linearRampToValueAtTime: ReturnType<typeof vi.fn> } } }> } }).mock.results
+      .map((r) => r.value.gain);
+    const toneGain = gainNodes.find((g) => g.linearRampToValueAtTime.mock.calls.length > 0);
+    expect(toneGain).toBeTruthy();
+    expect(toneGain!.setValueAtTime).toHaveBeenCalledWith(0.001, expect.any(Number));
+    expect(toneGain!.linearRampToValueAtTime).toHaveBeenCalledWith(0.35, expect.any(Number));
+    expect(toneGain!.linearRampToValueAtTime).toHaveBeenCalledWith(0.001, expect.any(Number));
+    handle.stop();
   });
 });
 
@@ -438,6 +496,7 @@ describe('ringtonePlayer — custom upload', () => {
     const el = audioElementInstances[0]!;
     expect(el.src).toBe(getCustomRingtoneDataUrl());
     expect(el.loop).toBe(true);
+    expect(el.volume).toBe(0.85);
     expect(el.play).toHaveBeenCalledTimes(1);
     expect(audioInstances.length).toBe(ctxBefore); // no synth fallback needed
 
@@ -457,7 +516,8 @@ describe('ringtonePlayer — custom upload', () => {
     expect(audioInstances[audioInstances.length - 1]!.createOscillator).toHaveBeenCalled();
 
     handle.stop();
-    expect(audioInstances[audioInstances.length - 1]!.close).toHaveBeenCalled();
+    const fallbackCtx = audioInstances[audioInstances.length - 1]!;
+    expect(fallbackCtx.oscillators.some((o) => o.stop.mock.calls.length > 0)).toBe(true);
   });
 
   it('removeCustomRingtone clears storage and resets choice to classic', async () => {
@@ -553,6 +613,86 @@ describe('Reminders header — Ringtone selector', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/under 2 MB/);
     expect(getCustomRingtoneDataUrl()).toBeNull();
+  });
+});
+
+describe('autoplay suspension: resume, gesture unlock, blocked UI', () => {
+  it('startRingtone resumes a suspended context before scheduling', async () => {
+    FakeAudioContext.initialState = 'suspended';
+    const blocked: boolean[] = [];
+    const handle = startRingtone({ choice: 'classic', onBlockedChange: (b) => blocked.push(b) });
+
+    const ctx = audioInstances[0]!;
+    expect(ctx.state).toBe('suspended'); // created suspended
+    expect(ctx.resume).toHaveBeenCalled();
+    expect(blocked).toContain(true);
+    // Resume (allowed here) flips it running and clears the blocked flag.
+    await waitFor(() => expect(blocked).toContain(false));
+    expect(ctx.state).toBe('running');
+    handle.stop();
+  });
+
+  it('reports blocked and stays suspended when resume is refused', async () => {
+    FakeAudioContext.initialState = 'suspended';
+    FakeAudioContext.resumeSucceeds = false;
+    const blocked: boolean[] = [];
+    const handle = startRingtone({ choice: 'pulse', onBlockedChange: (b) => blocked.push(b) });
+
+    expect(audioInstances[0]!.resume).toHaveBeenCalled();
+    expect(blocked).toEqual([true]);
+    handle.stop();
+  });
+
+  it('first user gesture unlocks the shared context (isAudioUnlocked)', async () => {
+    FakeAudioContext.initialState = 'suspended';
+    const handle = startRingtone({ choice: 'classic' });
+    expect(isAudioUnlocked()).toBe(false);
+
+    act(() => {
+      window.dispatchEvent(new Event('pointerdown'));
+    });
+
+    await waitFor(() => expect(isAudioUnlocked()).toBe(true));
+    expect(audioInstances[0]!.state).toBe('running');
+    handle.stop();
+  });
+
+  it('unlockAudio() resumes from an explicit gesture handler', async () => {
+    FakeAudioContext.initialState = 'suspended';
+    expect(unlockAudio()).toBe(false); // resume is async in the fake
+    await waitFor(() => expect(isAudioUnlocked()).toBe(true));
+    expect(unlockAudio()).toBe(true);
+  });
+
+  it('modal shows "Tap to Unmute Ringtone" when blocked, and the tap starts audio', async () => {
+    FakeAudioContext.initialState = 'suspended';
+    FakeAudioContext.resumeSucceeds = false;
+    seedDue();
+    render(<IncomingCallModal />);
+
+    const unmute = await screen.findByRole('button', { name: 'Tap to Unmute Ringtone' });
+    expect(unmute).toHaveTextContent('Tap to Unmute Ringtone');
+    const ctx = audioInstances[0]!;
+    const oscBefore = ctx.oscillators.length;
+    expect(ctx.resume).toHaveBeenCalled();
+
+    // The tap is the gesture: browser now allows resume.
+    FakeAudioContext.resumeSucceeds = true;
+    fireEvent.click(unmute);
+
+    await waitFor(() => expect(ctx.state).toBe('running'));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Tap to Unmute Ringtone' })).not.toBeInTheDocument(),
+    );
+    // Ringtone restarted after unmute (fresh oscillators scheduled).
+    await waitFor(() => expect(ctx.oscillators.length).toBeGreaterThan(oscBefore));
+  });
+
+  it('shows no unmute button when audio starts running', async () => {
+    seedDue();
+    render(<IncomingCallModal />);
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('button', { name: 'Tap to Unmute Ringtone' })).not.toBeInTheDocument();
   });
 });
 

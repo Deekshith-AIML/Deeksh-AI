@@ -28,6 +28,7 @@ import {
   getCustomRingtoneName,
   resolveActiveRingtone,
   startRingtone,
+  unlockAudio,
   type RingtoneHandle,
 } from '@/utils/ringtonePlayer';
 import { LogoMark } from '@/components/LogoMark';
@@ -61,6 +62,8 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
   const [phase, setPhase] = useState<Phase>('ringing');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [hiddenLocally, setHiddenLocally] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [ringAttempt, setRingAttempt] = useState(0);
   const reminderId = reminder?.id ?? null;
   const spokenRef = useRef(false);
   const ringtoneRef = useRef<RingtoneHandle | null>(null);
@@ -80,6 +83,7 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
     setPhase('ringing');
     setElapsedSeconds(0);
     setHiddenLocally(false);
+    setAudioBlocked(false);
     spokenRef.current = false;
   }, [reminderId]);
 
@@ -88,12 +92,23 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
   // stops it immediately.
   useEffect(() => {
     if (!reminder || phase !== 'ringing' || hiddenLocally) return;
-    ringtoneRef.current = startRingtone();
+    ringtoneRef.current = startRingtone({ onBlockedChange: setAudioBlocked });
     return () => {
       stopRinging();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reminderId, phase, hiddenLocally]);
+  }, [reminderId, phase, hiddenLocally, ringAttempt]);
+
+  /**
+   * Autoplay recovery: this click IS the user gesture the browser
+   * requires — resume the shared context, then restart the ringtone.
+   */
+  const handleUnmute = () => {
+    unlockAudio();
+    stopRinging();
+    setAudioBlocked(false);
+    setRingAttempt((a) => a + 1);
+  };
 
   // Live call timer once answered.
   useEffect(() => {
@@ -182,6 +197,19 @@ export function IncomingCallModal(props: IncomingCallModalProps) {
             <p className="mt-0.5 text-[11px] text-muted">Call connected — reminder read aloud</p>
           )}
         </div>
+
+        {/* Autoplay-blocked recovery: browsers keep the ringtone silent
+            until a user gesture — this button IS that gesture. */}
+        {phase === 'ringing' && audioBlocked && (
+          <button
+            type="button"
+            onClick={handleUnmute}
+            aria-label="Tap to Unmute Ringtone"
+            className="mt-4 flex w-full animate-pulse items-center justify-center gap-2 rounded-full bg-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-amber-500/30 transition hover:bg-amber-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            🔊 Tap to Unmute Ringtone
+          </button>
+        )}
 
         {/* Actions */}
         <div className="mt-6 flex items-center justify-center gap-3">

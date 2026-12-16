@@ -40,6 +40,7 @@ import {
   removeCustomRingtone,
   saveCustomRingtone,
   setRingtoneChoice,
+  unlockAudio,
   type RingtoneHandle,
   type RingtoneId,
 } from '@/utils/ringtonePlayer';
@@ -145,6 +146,9 @@ function RingtoneSelector() {
   useEffect(() => () => previewRef.current?.stop(), []);
 
   const playPreview = (id: RingtoneId) => {
+    // The click/change that got us here is a user gesture — creating and
+    // resuming the AudioContext inside it defeats autoplay suspension.
+    unlockAudio();
     previewRef.current?.stop();
     previewRef.current = previewRingtone(id, 2000);
   };
@@ -200,7 +204,7 @@ function RingtoneSelector() {
           <option value="marimba">Marimba</option>
           <option value="pulse">Pulse</option>
           <option value="custom" disabled={!hasCustom}>
-            Custom Audio
+            Custom
           </option>
         </select>
         <label
@@ -226,7 +230,7 @@ function RingtoneSelector() {
             className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-red-500 transition-colors hover:bg-red-500/10"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Remove Custom</span>
+            <span className="hidden sm:inline">Remove</span>
           </button>
         )}
       </span>
@@ -526,7 +530,10 @@ export function ReminderPanel() {
             type="button"
             size="sm"
             variant="ghost"
-            onClick={() => triggerTestCallAlert()}
+            onClick={() => {
+              unlockAudio();
+              triggerTestCallAlert();
+            }}
             aria-label="Test Call"
             title="Preview the incoming-call reminder alert"
             className="h-7 shrink-0 px-2 text-[11px]"
