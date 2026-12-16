@@ -308,6 +308,41 @@ const createTaskTool: ChatCompletionTool = {
 };
 
 /**
+ * Tool #7 (Pass 3): explicit note creation.
+ *
+ * When the user explicitly asks to create/write/save a note, this tool
+ * persists it directly to the knowledge_docs table (same as /api/knowledge
+ * and /note slash command). RAG citation injection is suppressed on the
+ * confirmation reply so the note text does not leak into subsequent chat
+ * answers unless the user explicitly requests it.
+ *
+ * The model has no way to pass `user_id` — it always comes from the
+ * verified bearer token + RLS.
+ */
+const createNoteTool: ChatCompletionTool = {
+  type: 'function',
+  function: {
+    name: 'create_note',
+    description:
+      "Create a new note in the user's knowledge base. Use this whenever the user explicitly asks to create, write, save, or add a note. The note content is stored in the Notes & Docs panel and becomes available as [N#] citations in future chat. RAG citation injection is suppressed on the confirmation reply.",
+    parameters: {
+      type: 'object',
+      properties: {
+        title: {
+          type: 'string',
+          description: 'A short, clear title for the note (e.g. "<note_title>").',
+        },
+        content: {
+          type: 'string',
+          description: 'The body / key points of the note (e.g. "Hybrid RAG, task & reminder scheduling").',
+        },
+      },
+      required: ['title', 'content'],
+    },
+  },
+};
+
+/**
  * Tool #3 (Milestone 5 — Task E): update an existing task.
  *
  * Supports updating title, priority, status, and due_date.
@@ -933,6 +968,66 @@ async function executeCreateTask(
 }
 
 /**
+ * Execute a single `create_note` tool call.
+ *
+ * Persists the note to the knowledge_docs table via ingestDocument
+ * (same path the Quick-add note in KnowledgePanel uses). The note's
+ * content and title are stored verbatim; RAG citation injection is
+ * intentionally suppressed on the confirmation reply so the model
+ * does not leak note text into subsequent answers.
+ *
+ * Returns a JSON string that the dispatch loop will parse for
+ * `createdNotes` + `tasks_changed` so the client refreshes the
+ * Documents store immediately (mirroring the create_task flow).
+ */
+async function executeCreateNote(
+  client: SupabaseClient,
+  userId: string,
+  rawArgs: string,
+): Promise<string> {
+  // 1. Parse JSON safely.
+  let json: unknown;
+  try {
+    json = JSON.parse(rawArgs);
+  } catch {
+    return JSON.stringify({
+      success: false,
+      error: 'Invalid JSON arguments provided to create_note.',
+    });
+  }
+
+  // 2. Validate argument shape (inline — mirrors create_task tool args).
+  if (
+    typeof json !== 'object' ||
+    json === null ||
+    !('title' in json) ||
+    typeof json.title !== 'string' ||
+    !('content' in json) ||
+    typeof json.content !== 'string'
+  ) {
+    return JSON.stringify({
+      success: false,
+      error: 'Invalid arguments: expected { title: string, content: string }',
+    });
+  }
+
+  const { title, content } = json;
+
+  // 3. Persist via the same ingestDocument service the UI uses
+  //    (knowledge_docs table, same chunk+embed pipeline).
+  try {
+    await ingestDocument(client, userId, { title, content, sourceType: 'note' });
+    return JSON.stringify({
+      success: true,
+      note: { title, content },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'unknown error';
+    return JSON.stringify({ success: false, error: `Failed to save note: ${message}` });
+  }
+}
+
+/**
  * Execute a single `save_memory` tool call (Milestone 4.1 — Task C).
  *
  * Explicit user request only (the system prompt restricts when the model
@@ -1184,6 +1279,9 @@ async function dispatchToolCall(
 ): Promise<ToolDispatchOutcome> {
   if (name === 'create_task') {
     return { content: await executeCreateTask(client, userId, rawArgs, opts?.userMessage ?? null) };
+  }
+  if (name === 'create_note') {
+    return { content: await executeCreateNote(client, userId, rawArgs) };
   }
   if (name === 'update_task') {
     return { content: await executeUpdateTask(client, userId, rawArgs) };
@@ -2396,10 +2494,11 @@ export async function chat(
   let toolRoundProvider: 'gemini' | 'ollama' | 'mock' = 'gemini';
   // Client actions emitted by tools this turn (play_media → mini-player).
   const clientActions: ClientAction[] = [];
-  // Tasks/reminders created by tools this turn (surfaced to the client so
-  // sidebar counters refresh immediately, like the deterministic path).
+  // Tasks/reminders/notes created by tools this turn (surfaced to the client
+  // so sidebar counters refresh immediately, like the deterministic path).
   const createdTasks: CreatedTaskRef[] = [];
   const createdReminders: CreatedReminderRef[] = [];
+  const createdNotes: CreatedNoteRef[] = [];
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const completion = await createCompletionWithFallback({
@@ -2411,7 +2510,7 @@ export async function chat(
       ...(options?.disableTools
         ? {}
         : {
-            tools: [createTaskTool, updateTaskTool, saveMemoryTool, webSearchTool, playMediaTool, openUrlTool, sendEmailTool],
+            tools: [createTaskTool, updateTaskTool, createNoteTool, saveMemoryTool, webSearchTool, playMediaTool, openUrlTool, sendEmailTool],
             tool_choice: 'auto' as const,
           }),
       temperature: 0.3,
@@ -2466,6 +2565,19 @@ export async function chat(
           }
           if (parsedOutcome.success && parsedOutcome.reminder) {
             createdReminders.push(parsedOutcome.reminder);
+          }
+        } catch {
+          // Non-JSON tool outcome — nothing verifiable to surface.
+        }
+      }
+      if (toolCall.function?.name === 'create_note') {
+        try {
+          const parsedOutcome = JSON.parse(outcome.content) as {
+            success?: boolean;
+            note?: CreatedNoteRef;
+          };
+          if (parsedOutcome.success && parsedOutcome.note) {
+            createdNotes.push(parsedOutcome.note);
           }
         } catch {
           // Non-JSON tool outcome — nothing verifiable to surface.
@@ -2529,6 +2641,7 @@ export async function chat(
     client_actions: clientActions.length > 0 ? clientActions : undefined,
     ...(createdTasks.length > 0 ? { createdTasks } : {}),
     ...(createdReminders.length > 0 ? { createdReminders } : {}),
+    ...(createdNotes.length > 0 ? { createdNotes } : {}),
     ...(createdTasks.length > 0 ? { tasks_changed: true } : {}),
     ...(options?.threadId ? { threadId: options.threadId } : {}),
   };

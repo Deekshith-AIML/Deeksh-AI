@@ -103,11 +103,49 @@ export async function chatHandler(req: Request, res: Response, next: NextFunctio
     //     instantly without an LLM round-trip.
     const slash: SlashCommand | null = parseSlashCommand(userMessage);
 
-    // Pure task/reminder action intent ("add a … task … remind me …",
-    // no document reference): RAG injection is skipped entirely and the
-    // deterministic action fallback (below) creates the task/reminder
-    // without depending on the LLM emitting a tool call.
-    const pureActionIntent = !slash && isPureActionIntent(userMessage);
+    // ---------------------------------------------------------------------------
+// Explicit note-creation intent: route directly to create_note even when
+// the message contains task/reminder/schedule words (e.g. "Create a note
+// titled 'DEEKSH AI Demo Script' with key points: 1) Hybrid RAG, 2)
+// task & reminder scheduling").  This guard must precede the pureActionIntent
+// / deterministic-task-reminder checks so that note-keywords don't
+// incorrectly route to task creation.
+// ---------------------------------------------------------------------------
+const NOTE_INTENT_RE =
+  /\b(create|save|add|write|make|take)\s+(a\s+)?(new\s+)?note\b/i;
+
+/** True when the user message explicitly asks to create/save/write/take a note. */
+export function isNoteCreationIntent(message: string): boolean {
+  return NOTE_INTENT_RE.test(message);
+}
+
+// Pure task/reminder action intent ("add a … task … remind me …",
+// no document reference): RAG injection is skipped entirely and the
+// deterministic action fallback (below) creates the task/reminder
+// without depending on the LLM emitting a tool call.
+const pureActionIntent = !slash && isPureActionIntent(userMessage);
+
+// If the user explicitly asks to create a note and used /note, handle it
+// via the slash-command fast path.  We ingest the document and then
+// continue so the LLM loop can still emit the create_note tool if desired.
+if (!slash && isNoteCreationIntent(userMessage)) {
+  const parsed = parseSlashCommand(userMessage);
+  if (parsed?.kind === 'note' && parsed.title && parsed.content) {
+    const db = getDb(req);
+    const userId = getAuth(req).userId;
+    try {
+      await ingestDocument(db, userId, {
+        title: parsed.title,
+        content: parsed.content,
+        sourceType: 'note',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'unknown error';
+      console.warn('[chat] note ingestion failed:', message);
+    }
+    // Continue so the LLM loop can still emit create_note tool if it chooses.
+  }
+}
 
     // 5a-bis. Seamless URL auto-ingest: a URL pasted into a regular chat
     //     message is indexed immediately (YouTube-aware, SSRF-guarded),

@@ -335,14 +335,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
         void useMemoryStore.getState().fetchMemories();
       }
 
-      // Task/reminder created by this turn (tool call or deterministic
-      // fallback) → refresh both stores NOW so the Tasks Board and
-      // Reminders sidebar counters increment without a reload.
+      // Task/reminder/note created by this turn (tool call or deterministic
+      // fallback) → refresh both stores NOW so the Tasks Board, Reminders
+      // sidebar, and Notes & Docs badge increment without a reload.
       if (data.createdTasks?.length) {
         void useTaskStore.getState().fetchTasks();
       }
       if (data.createdReminders?.length) {
         void useReminderStore.getState().fetchReminders();
+      }
+      if (data.createdNotes?.length) {
+        void useDocumentStore.getState().fetchDocuments();
+        const notes = useWorkspaceStore.getState().notesCount ?? 0;
+        useWorkspaceStore.getState().setNotesCount(notes + data.createdNotes.length);
       }
 
       // 4. Client actions: PLAY_MEDIA loads the mini-player; OPEN_URL opens
