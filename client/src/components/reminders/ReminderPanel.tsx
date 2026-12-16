@@ -26,8 +26,12 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { format } from 'date-fns';
-import { Bell, Loader2, AlertCircle, XCircle, CheckCircle2, Pencil, Trash2 } from 'lucide-react';
+import { Bell, BellRing, Loader2, AlertCircle, XCircle, CheckCircle2, Pencil, Phone, Trash2 } from 'lucide-react';
 import { useReminderStore } from '@/store/useReminderStore';
+import {
+  requestNotificationPermission,
+  triggerTestCallAlert,
+} from '@/hooks/useReminderCallAlert';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import type { Reminder, ReminderStatus } from '@/types';
@@ -71,6 +75,44 @@ function localValueToIso(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   return date.toISOString();
+}
+
+/**
+ * "Enable Alerts" bell: grants OS desktop-notification permission so due
+ * reminders can banner outside the tab. Label flips to "Alerts Enabled"
+ * once granted; unsupported browsers get a disabled, explained button.
+ */
+function NotificationAlertsButton() {
+  const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
+  );
+  const granted = permission === 'granted';
+
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      onClick={() => void requestNotificationPermission().then(setPermission)}
+      disabled={granted || permission === 'unsupported'}
+      aria-label="Enable Alerts"
+      title={
+        permission === 'unsupported'
+          ? 'Desktop notifications are not supported in this browser'
+          : granted
+            ? 'Desktop alerts are on'
+            : 'Allow desktop notifications for reminder calls'
+      }
+      className="h-7 shrink-0 px-2 text-[11px]"
+    >
+      {granted ? (
+        <BellRing className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+      ) : (
+        <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+      )}
+      <span className="hidden sm:inline">{granted ? 'Alerts Enabled' : 'Enable Alerts'}</span>
+    </Button>
+  );
 }
 
 /** Smallest allowed datetime-local value: now (server enforces future). */
@@ -351,8 +393,23 @@ export function ReminderPanel() {
           <Bell className="h-4 w-4 text-accent" aria-hidden="true" />
         </div>
         <h3 className="text-xs font-semibold text-ink">Email Reminders</h3>
-        <span className="text-[10px] font-medium text-muted">
+        <span className="hidden text-[10px] font-medium text-muted lg:inline">
           scheduled notifications — not due dates
+        </span>
+        <span className="ml-auto flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => triggerTestCallAlert()}
+            aria-label="Test Call"
+            title="Preview the incoming-call reminder alert"
+            className="h-7 shrink-0 px-2 text-[11px]"
+          >
+            <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Test Call</span>
+          </Button>
+          <NotificationAlertsButton />
         </span>
       </div>
 

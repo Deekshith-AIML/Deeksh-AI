@@ -19,6 +19,7 @@ import ChatContainer, { buildChatExportMarkdown } from '@/components/chat/ChatCo
 import ChatInput from '@/components/chat/ChatInput';
 import KanbanBoard from '@/components/tasks/KanbanBoard';
 import ReminderPanel from '@/components/reminders/ReminderPanel';
+import IncomingCallModal from '@/components/reminders/IncomingCallModal';
 import MemoryPanel from '@/components/memory/MemoryPanel';
 import KnowledgeBasePanel from '@/components/documents/KnowledgeBasePanel';
 import KnowledgePanel from '@/components/KnowledgePanel';
@@ -319,6 +320,9 @@ function Dashboard() {
 
       {/* Global Ctrl/Cmd+K command palette */}
       <CommandPalette />
+
+      {/* Incoming-call reminder alerts (rings when a reminder comes due) */}
+      <IncomingCallModal />
     </main>
   );
 }
