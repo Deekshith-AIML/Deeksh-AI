@@ -1,6 +1,9 @@
-# DEEKSH AI — Local-First Autonomous Personal Operating System
+# DEEKSH AI
 
-DEEKSH AI is a standalone, local-first Autonomous Personal Operating System designed for long-term memory, source-verified knowledge retrieval, and proactive task execution. It runs entirely on your machine: no external chatbot comparisons, no cloud dependencies unless you choose them, and full privacy by default.
+A local-first personal AI workspace for long-term memory, source-cited document search (Hybrid RAG), and deterministic task & reminder execution. Runs locally by default with optional cloud LLM and email integrations.
+
+<img width="1917" height="968" alt="Screenshot 2026-12-15 230929" src="https://github.com/user-attachments/assets/c2944fcc-e806-4bae-b373-dbec433651bd" />
+
 
 ---
 
